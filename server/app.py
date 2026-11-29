@@ -4,12 +4,9 @@ import json
 import os
 import re
 import secrets
-import smtplib
 import sqlite3
-import ssl
 import time
 from datetime import date, datetime, timedelta, timezone
-from email.message import EmailMessage
 from functools import wraps
 from io import BytesIO
 from pathlib import Path
@@ -25,7 +22,6 @@ from .contract_parser import parse_contract, monthly_rows
 ROOT = Path(__file__).resolve().parents[1]
 TAIPEI = timezone(timedelta(hours=8))
 VALID_SLOTS = {f"{d}-{p}" for d in range(1, 8) for p in range(1, 15)}
-EMAIL = re.compile(r"[^\s@<>;,]+@[^\s@<>;,]+\.[^\s@<>;,]+")
 
 
 def semester(day):
@@ -229,8 +225,7 @@ def create_app(private=None, verify_google=None, clock=None):
     def row_view(sid):
         row = db().execute("SELECT starts,ends,slots,updated,pdf IS NOT NULL AS original "
                            "FROM timetable WHERE sid=?", (sid,)).fetchone()
-        email = db().execute("SELECT email FROM contacts WHERE sid=?", (sid,)).fetchone()
-        return {**roster[sid], "email": email[0] if email else "",
+        return {**roster[sid],
                 "schedule": {**dict(row), "slots": json.loads(row["slots"])} if row else None}
 
     def active_contracts(month=None):
@@ -326,21 +321,6 @@ def create_app(private=None, verify_google=None, clock=None):
         return send_file(BytesIO(row[0]), mimetype="application/pdf", as_attachment=True,
                          download_name=f"{sid}.pdf")
 
-    @app.post("/api/contact")
-    @guard("ta")
-    def save_contact():
-        data = payload()
-        sid, email = field(data, "studentId"), field(data, "email").casefold()
-        if sid not in roster or len(email) > 254 or not EMAIL.fullmatch(email) or not email.isascii():
-            abort(400, "請輸入有效的學生電子郵件。")
-        try:
-            with db():
-                db().execute("INSERT INTO contacts(sid,email) VALUES (?,?) ON CONFLICT(sid) "
-                             "DO UPDATE SET email=excluded.email", (sid, email))
-        except sqlite3.IntegrityError:
-            abort(409, "此電子郵件已登記於其他學號。")
-        return jsonify(ok=True)
-
     def selection(data):
         sid = data.get("studentId")
         ids = data.get("studentIds")
@@ -374,55 +354,5 @@ def create_app(private=None, verify_google=None, clock=None):
         name, blob = generate_forms({**config, "contracts": active_contracts(month)},
                                     month, chosen, schedules)
         return send_file(BytesIO(blob), download_name=name, as_attachment=True)
-
-    @app.post("/api/reminders")
-    @guard("ta")
-    def reminders():
-        data = payload()
-        month = data.get("month") or g.today.strftime("%Y-%m")
-        if not isinstance(month, str) or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
-            abort(400, "請選擇有效的出勤月份。")
-        valid = {c["student_id"] for c in active_contracts(month)}
-        ids = selection(data) or list(valid)
-        if not set(ids) <= valid:
-            abort(400, "所選月份沒有這位學生的有效合約。")
-        host, sender = setting("SMTP_HOST"), setting("SMTP_FROM")
-        if not host or not sender:
-            abort(503, "尚未設定寄信服務，請先設定 SMTP。")
-        sent, failed = [], []
-        recipients = []
-        for sid in ids:
-            email = db().execute("SELECT email FROM contacts WHERE sid=?", (sid,)).fetchone()
-            if email:
-                recipients.append((sid, email[0]))
-            else:
-                failed.append(roster[sid]["name"] + "（尚未登記信箱）")
-        if recipients:
-            try:
-                context = ssl.create_default_context()
-                if setting("SMTP_SECURITY", "starttls") == "ssl":
-                    smtp = smtplib.SMTP_SSL(host, int(setting("SMTP_PORT", "465")), timeout=12, context=context)
-                else:
-                    smtp = smtplib.SMTP(host, int(setting("SMTP_PORT", "587")), timeout=12)
-                try:
-                    if setting("SMTP_SECURITY", "starttls") != "ssl":
-                        smtp.starttls(context=context)
-                    if setting("SMTP_USER"):
-                        smtp.login(setting("SMTP_USER"), setting("SMTP_PASSWORD"))
-                    for sid, email in recipients:
-                        message = EmailMessage()
-                        message["From"], message["To"] = sender, email
-                        message["Subject"] = "工讀出勤表簽名提醒"
-                        message.set_content(f"{roster[sid]['name']}同學您好：\n\n請與助教核對實際出勤日期、時段與工時，並前來簽署工讀出勤表。\n\n課程助教")
-                        try:
-                            smtp.send_message(message)
-                            sent.append(roster[sid]["name"])
-                        except (smtplib.SMTPException, OSError):
-                            failed.append(roster[sid]["name"] + "（寄送失敗）")
-                finally:
-                    smtp.close()
-            except (smtplib.SMTPException, OSError):
-                abort(502, "寄信服務連線或驗證失敗，請檢查 SMTP 設定。")
-        return jsonify(sent=sent, failed=failed)
 
     return app

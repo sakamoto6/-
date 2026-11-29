@@ -2,33 +2,32 @@
 
 ## GitHub Pages 與 Google Apps Script
 
-雲端版的入口沿用 GitHub Pages。Apps Script 以部署者身分管理私有 Drive 檔案、合約、課表與寄信。學生只需輸入目前有效合約對應的學號；簽名提醒由部署者授權的 MailApp 寄出。Excel 排班與文字版課表、合約解析在瀏覽器透過 WebAssembly 執行。
+雲端版的入口沿用 GitHub Pages。Apps Script 以部署者身分管理私有 Drive 檔案、合約與課表。學生只需輸入目前有效合約對應的學號。Excel 排班與文字版課表、合約解析在瀏覽器透過 WebAssembly 執行。
 
 1. 以擁有後端的 Google 帳戶登入 clasp，開啟 Apps Script API，將 `apps-script/` 內的兩份程式與 manifest 上傳至私人獨立指令碼專案。
 2. 在本機執行 `python apps-script-export.py`，將 `private/apps-script-import.json` 上傳到部署者私人 Drive。在指令碼屬性設定 `IMPORT_FILE_ID` 和 `INITIAL_TA_PASSWORD`。從編輯器執行 `initializeAttendance` 並授權，完成後匯入檔移至垃圾桶，初始密碼屬性會被移除。不需要 Google OAuth Client。
 3. 以網頁應用程式部署，執行身分選部署者，存取設定選「所有人」。每項私人資料操作會另外驗證系統登入身分與權限。把回傳的完整 `https://script.google.com/macros/s/.../exec` 設為 GitHub Actions 變數 `BACKEND_URL` 並重新執行 Pages 發布。若學校帳戶禁止此部署模式，需由管理者允許或使用其他獲授權帳戶。
 4. 助教上傳校方文字版合約 PDF 時填入學號與健保狀態。PDF 原檔存於私有 Drive，系統擷取姓名、聘期、計畫、工時與薪資，依月份建立名冊與合約。合約 PDF 沒有學號欄，需由助教核對輸入。跨月合約工時按各月工作日比例分配。
-5. 從 Pages 登入，驗證課表、個別與整批 Excel；先寄一封至指定測試信箱，再啟用整批提醒。學期到期的課表會停止顯示，原始 PDF 移到 Drive 垃圾桶。Google 的每日觸發器清理逾期資料，存取學生資料時也會檢查合約效期。
+5. 從 Pages 登入，驗證課表、個別與整批 Excel。學期到期的課表會停止顯示，原始 PDF 移到 Drive 垃圾桶。Google 的每日觸發器清理逾期資料，存取學生資料時也會檢查合約效期。
 
 以下為既有本機版本與 Python 主機部署說明。
 
-大學工讀生與助教共用的繁體中文出勤系統。前端可部署到 GitHub Pages，Python 後端負責驗證身分、儲存課表、寄信和產生 Excel。前後端也可在同一台主機上運行。
+大學工讀生與助教共用的繁體中文出勤系統。前端可部署到 GitHub Pages，Python 後端負責驗證身分、儲存課表和產生 Excel。前後端也可在同一台主機上運行。
 
 ## 在這個工作區使用
 
 在本目錄用 PowerShell 執行 `./start.ps1`，開啟 [本機工作區](http://127.0.0.1:8080/)。本機的 `private/` 已備妥使用者提供的名冊、合約與校曆，助教登入資料依委託設定。私有設定與 SQLite 資料庫均排除在 Git 與 Docker 映像之外。
 
-1. 助教上傳合約 PDF，輸入對應學號與健保狀態；可在學生卡片新增提醒電子郵件。
+1. 助教上傳合約 PDF，輸入對應學號與健保狀態。
 2. 合約聘期內，學生輸入學號即可登入並管理課表。學號本身可被他人得知，這種登入方式無法證明使用者身分；若涉及敏感資料，應改用更強的驗證方式。
 3. 學生可匯入校務系統的單頁文字版 PDF（5 MB 以內），或在七天、十四節的表格點選有課時段。儲存會取代原課表；匯入原檔僅開放本人及助教下載。
 4. 月份選單只列出有合約的月份，名單與整批出勤表依所選月份的有效合約篩選。單表下載 Excel，多表下載 ZIP。缺少課表或排不進合約時數時，畫面會列出原因。
-5. 助教可個別或全體寄送簽名提醒。寄信結果會分列 SMTP 接受的收件人、缺少信箱及失敗的學生。
 
 所有學期日期採台灣時間。2 月 1 日至 7 月 31 日，以及 9 月 1 日至次年 1 月 31 日，各有一張有效課表。8 月為兩學期間空檔，暫停儲存課表。後端在學期結束後的午夜、程序啟動及 API 存取時清除過期課表與原 PDF。
 
-## 本機後端與電子郵件
+## 本機後端設定
 
-本機 Python 後端可在 `private/settings.json` 或環境變數設定 `TA_USERNAME`、`TA_PASSWORD_HASH`、`SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURITY`、`SMTP_FROM`、`SMTP_USER`、`SMTP_PASSWORD`、`FRONTEND_ORIGIN`。正式 Pages 版使用 Apps Script 的 MailApp，不需要 SMTP 或 Google OAuth Client。
+本機 Python 後端可在 `private/settings.json` 或環境變數設定 `TA_USERNAME`、`TA_PASSWORD_HASH`、`FRONTEND_ORIGIN`。正式 Pages 版不需要 SMTP 或 Google OAuth Client。
 
 ## 部署到 GitHub Pages 與後端
 
@@ -42,7 +41,7 @@
 
    直接執行 Python 也可使用 `python -m pip install -r requirements.txt` 及 `python run.py`。預設監聽 127.0.0.1:8080，代管平台可透過 `HOST`、`PORT` 覆寫。
 3. 在 GitHub 儲存庫 Settings → Pages 將 Source 設為 **GitHub Actions**。在 Settings → Secrets and variables → Actions → Variables 建立 `BACKEND_URL`，填入已上線的後端 HTTPS 網址。後端的 `FRONTEND_ORIGIN` 和 Google 的授權來源都要填入 Pages 來源。
-4. 推送至 main，或在 Actions 手動執行 **Publish attendance portal**。工作流程只上傳 `web/`。若尚未填寫 `BACKEND_URL`，前端會顯示等待連接後端；補上變數後重新執行發布流程即可。使用 Actions 回傳的 Pages 網址進行 Google 登入與實際寄件驗收。[GitHub Pages 說明](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages)
+4. 推送至 main，或在 Actions 手動執行 **Publish attendance portal**。工作流程只上傳 `web/`。若尚未填寫 `BACKEND_URL`，前端會顯示等待連接後端；補上變數後重新執行發布流程即可。使用 Actions 回傳的 Pages 網址進行 學號登入與產表驗收。[GitHub Pages 說明](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages)
 
 ## 資料與出表規則
 
@@ -55,4 +54,3 @@
 ```sh
 python -m unittest discover -s tests -v
 ```
-

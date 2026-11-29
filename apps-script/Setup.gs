@@ -13,7 +13,7 @@ function initializeAttendance(){
     if(password){const salt=Utilities.getUuid();p.setProperties({SALT:salt,TA_HASH:hash(salt+password)});p.deleteProperty('INITIAL_TA_PASSWORD');}
     for(const row of seed.students){
       if(p.getProperty('s:'+row.id))continue;
-      const s={email:row.email,subject:row.subject};
+      const s={};
       if(row.schedule && row.schedule.ends>=today()){
         const schedule=row.schedule;
         if(schedule.pdf)schedule.file=folder().createFile(Utilities.newBlob(Utilities.base64Decode(schedule.pdf),'application/pdf',row.id+'.pdf')).getId();

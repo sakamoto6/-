@@ -12,8 +12,7 @@ with sqlite3.connect(private / 'attendance.sqlite3') as conn:
     conn.execute('BEGIN')
     for student in config['students']:
         sid = student['id']
-        contact = conn.execute('SELECT email,subject FROM contacts WHERE sid=?', (sid,)).fetchone()
-        record = {'id': sid, **(dict(contact) if contact else {'email': '', 'subject': ''})}
+        record = {'id': sid}
         row = conn.execute('SELECT * FROM timetable WHERE sid=?', (sid,)).fetchone()
         if row:
             record['schedule'] = {key: row[key] for key in ('starts','ends','updated')}

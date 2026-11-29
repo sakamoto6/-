@@ -67,14 +67,14 @@ function route(req){
   if(action==='logout'){sessions().remove(key);return {ok:true};}
   if(auth.role==='student')check(cfg.contracts.some(c=>c.student_id===auth.sid&&validAt(c,today())),'合約聘期已結束。',403);
   const requested=action.startsWith('home?month=')?decodeURIComponent(action.slice(11)):null;
-  const month=(action==='forms'||action==='reminders'?data.month:null)||requested||today().slice(0,7);
+  const month=(action==='forms'?data.month:null)||requested||today().slice(0,7);
   check(/^\d{4}-(0[1-9]|1[0-2])$/.test(month),'請選擇有效的出勤月份。');
   const months=[...new Set(cfg.contracts.map(c=>c.month))].sort();
   const contracts=cfg.contracts.filter(c=>validMonth(c,month));
   function person(id){
     const s=cleanStudent(id), schedule=s.schedule?Object.assign({},s.schedule,{original:Boolean(s.schedule.file)}):null;
     if(schedule)delete schedule.file;
-    return Object.assign({},cfg.students.find(p=>p.id===id),{email:s.email||'',schedule});
+    return Object.assign({},cfg.students.find(p=>p.id===id),{schedule});
   }
   if(action==='home'||action.startsWith('home?month='))return auth.role==='ta'?{role:'ta',term,month,students:ids.filter(id=>contracts.some(c=>c.student_id===id)).map(person),months}:{role:'student',term,student:person(auth.sid)};
   if(action.startsWith('original/')){
@@ -115,21 +115,7 @@ function route(req){
   check(selected==null||(Array.isArray(selected)&&selected.length>0&&selected.length<=ids.length&&selected.every(i=>ids.includes(i))),'請勾選有效的學生。');
   const eligible=ids.filter(i=>contracts.some(c=>c.student_id===i));
   const targets=id?[id]:(selected?[...new Set(selected)]:eligible);
-  if(action==='forms'||action==='reminders')check(targets.every(i=>eligible.includes(i)),'所選月份沒有這位學生的有效合約。');
-  if(action==='contact'){
-    const email=String(data.email||'').trim().toLowerCase();
-    check(ids.includes(id)&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email),'電子郵件格式錯誤。');
-    check(!ids.some(i=>i!==id&&readStudent(i).email===email),'信箱已登記於其他學號。');
-    const s=readStudent(id);s.email=email;writeStudent(id,s);return {ok:true};
-  }
-  if(action==='reminders'){
-    const sent=[], failed=[];
-    for(const sid of targets){
-      const p=person(sid);if(!p.email){failed.push(p.name+'（未登記信箱）');continue;}
-      try{MailApp.sendEmail(p.email,'工讀出勤表簽名提醒',p.name+'同學您好，請與助教核對實際出勤日期、時段與工時，並前來簽署工讀出勤表。');sent.push(p.name);}
-      catch(err){failed.push(p.name+'（寄送失敗或配額不足）');}
-    }return {sent,failed};
-  }
+  if(action==='forms')check(targets.every(i=>eligible.includes(i)),'所選月份沒有這位學生的有效合約。');
   if(action==='forms'){
     const schedules={};targets.forEach(i=>{const s=person(i).schedule;if(s)schedules[i]=s.slots;});
     return {config:Object.assign({},cfg,{contracts:contracts.filter(c=>targets.includes(c.student_id))}),schedules};
