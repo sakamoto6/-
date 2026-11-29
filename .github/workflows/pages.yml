@@ -1,0 +1,43 @@
+name: Publish attendance portal
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['web/**', '.github/workflows/pages.yml']
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set the HTTPS API origin
+        env:
+          BACKEND_URL: ${{ vars.BACKEND_URL }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          if (!process.env.BACKEND_URL) {
+            fs.writeFileSync('web/config.js', 'window.ATTENDANCE_API = null;\n');
+            process.exit(0);
+          }
+          const origin = new URL(process.env.BACKEND_URL);
+          if (origin.protocol !== 'https:' || origin.username || origin.password) {
+            throw new Error('BACKEND_URL must be the HTTPS backend origin.');
+          }
+          fs.writeFileSync('web/config.js', 'window.ATTENDANCE_API = ' + JSON.stringify(origin.origin) + ';\n');
+          JS
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: deploy
+        uses: actions/deploy-pages@v4

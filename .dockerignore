@@ -1,0 +1,9 @@
+*
+!server/
+!server/*.py
+!server/form-template.xlsx
+!web/
+!web/**
+!run.py
+!requirements.txt
+**/__pycache__

@@ -1,0 +1,9 @@
+private/
+.deps/
+.venv/
+.env
+__pycache__/
+*.pyc
+*.sqlite*
+*.db
+.pytest_cache/
