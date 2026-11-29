@@ -15,14 +15,12 @@ from io import BytesIO
 from pathlib import Path
 
 from flask import Flask, abort, g, jsonify, request, send_file, send_from_directory
-from google.auth.exceptions import GoogleAuthError, TransportError
-from google.auth.transport.requests import Request
-from google.oauth2.id_token import verify_oauth2_token
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash
 
 from .forms import generate_forms
 from .timetable import PERIODS, parse_timetable
+from .contract_parser import parse_contract, monthly_rows
 
 ROOT = Path(__file__).resolve().parents[1]
 TAIPEI = timezone(timedelta(hours=8))
@@ -109,11 +107,19 @@ def field(data, key):
 
 def create_app(private=None, verify_google=None, clock=None):
     private = Path(private or os.environ.get("ATTENDANCE_DATA", ROOT / "private"))
-    config = json.loads((private / "config.json").read_text(encoding="utf-8-sig"))
+    config_path = private / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8-sig"))
     local = private / "settings.json"
     settings = json.loads(local.read_text(encoding="utf-8-sig")) if local.exists() else {}
     def setting(key, default=""):
         return os.environ.get(key, settings.get(key, default))
+
+    def reload_config():
+        current = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        config.clear()
+        config.update(current)
+        roster.clear()
+        roster.update({s["id"]: s for s in config["students"]})
 
     roster = {s["id"]: s for s in config["students"]}
     app = Flask(__name__, static_folder=None)
@@ -135,6 +141,7 @@ def create_app(private=None, verify_google=None, clock=None):
                 return "", 204
             g.today = current_day()
             g.term = semester(g.today)
+            reload_config()
             purge(db(), g.today)
 
     @app.teardown_appcontext
@@ -173,17 +180,7 @@ def create_app(private=None, verify_google=None, clock=None):
 
     @app.get("/api/config")
     def public_config():
-        local_preview = request.remote_addr in {"127.0.0.1", "::1"} and request.host.split(":")[0] in {"127.0.0.1", "localhost"}
-        return jsonify(clientId=setting("GOOGLE_CLIENT_ID"), periods=PERIODS, localPreview=local_preview)
-
-    @app.post("/api/login/student-preview")
-    def login_student_preview():
-        if request.remote_addr not in {"127.0.0.1", "::1"} or request.host.split(":")[0] not in {"127.0.0.1", "localhost"}:
-            abort(404)
-        sid = field(payload(), "studentId").upper()
-        if sid not in roster:
-            abort(400, "請選擇測試學生。")
-        return session_token("student", sid)
+        return jsonify(periods=PERIODS)
 
     def login_attempt():
         ip = request.remote_addr or ""
@@ -216,31 +213,10 @@ def create_app(private=None, verify_google=None, clock=None):
     def login_student():
         data = payload()
         attempt = login_attempt()
-        client_id = setting("GOOGLE_CLIENT_ID")
-        if not client_id:
-            abort(503, "尚未設定 Google 登入。")
-        try:
-            info = (verify_google or verify_oauth2_token)(field(data, "credential"), Request(), client_id)
-        except TransportError:
-            abort(503, "暫時無法連線至 Google 驗證服務，請稍後再試。")
-        except (ValueError, GoogleAuthError):
-            abort(401, "Google 登入已失效，請重新登入。")
         sid = field(data, "studentId").upper()
-        email = str(info.get("email", "")).casefold()
-        if sid not in roster or not info.get("sub") or info.get("email_verified") is not True:
-            abort(403, "身分核對失敗，請確認學號與 Google 帳戶。")
-        with db():
-            db().execute("BEGIN IMMEDIATE")
-            contact = db().execute("SELECT * FROM contacts WHERE sid=?", (sid,)).fetchone()
-            if not contact or (contact["subject"] and contact["subject"] != info["sub"]):
-                abort(403, "學號與帳戶尚未配對，請助教確認登記的 Google 信箱。")
-            if not contact["subject"]:
-                if contact["email"] != email:
-                    abort(403, "請使用助教登記的 Google 信箱登入。")
-                try:
-                    db().execute("UPDATE contacts SET subject=? WHERE sid=?", (info["sub"], sid))
-                except sqlite3.IntegrityError:
-                    abort(403, "此 Google 帳戶已綁定其他學號。")
+        if not any(c["student_id"] == sid and c["start"] <= g.today.isoformat() <= c["end"]
+                   for c in config["contracts"]):
+            abort(403, "目前沒有有效聘期的合約，請確認學號。")
         return signed_in("student", attempt, sid)
 
     @app.post("/api/logout")
@@ -257,20 +233,62 @@ def create_app(private=None, verify_google=None, clock=None):
         return {**roster[sid], "email": email[0] if email else "",
                 "schedule": {**dict(row), "slots": json.loads(row["slots"])} if row else None}
 
-    def term_contracts():
-        if not g.term:
-            return []
-        start, end = (d.strftime("%Y-%m") for d in g.term)
-        return [c for c in config["contracts"] if start <= c["month"] <= end]
+    def active_contracts(month=None):
+        if month:
+            return [c for c in config["contracts"] if c["start"][:7] <= month <= c["end"][:7]]
+        return [c for c in config["contracts"] if c["start"] <= g.today.isoformat() <= c["end"]]
 
     @app.get("/api/home")
     @guard("student", "ta")
     def home():
         term = [d.isoformat() for d in g.term] if g.term else None
         if g.session["role"] == "student":
+            if not any(c["student_id"] == g.session["sid"] for c in active_contracts()):
+                abort(403, "合約聘期已結束。")
             return jsonify(role="student", term=term, student=row_view(g.session["sid"]))
-        return jsonify(role="ta", term=term, students=[row_view(sid) for sid in roster],
-                       months=sorted({c["month"] for c in term_contracts()}))
+        month = request.args.get("month") or g.today.strftime("%Y-%m")
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+            abort(400, "請選擇有效的出勤月份。")
+        active = {c["student_id"] for c in active_contracts(month)}
+        return jsonify(role="ta", term=term, students=[row_view(sid) for sid in roster if sid in active],
+                       month=month, months=sorted({c["month"] for c in config["contracts"]}))
+
+    @app.post("/api/contracts")
+    @guard("ta")
+    def upload_contract():
+        sid = request.form.get("studentId", "").strip().upper()
+        basis = request.form.get("insuranceBasis", "")
+        pdf = request.files.get("file")
+        if not pdf:
+            abort(400, "請選擇合約 PDF。")
+        raw = pdf.read()
+        parsed = parse_contract(raw, sid, basis)
+        student = roster.get(sid)
+        if student and student["name"] != parsed["name"]:
+            abort(400, "此學號已登記其他姓名，請核對合約。")
+        rows = monthly_rows({k: v for k, v in parsed.items() if k not in {"name", "months"}})
+        if any(c["student_id"] == sid and c["project"] == row["project"] and c["month"] == row["month"]
+               for row in rows for c in config["contracts"]):
+            abort(409, "此學生的相同計畫及月份已有合約。")
+        new_config = {**config, "students": config["students"] + ([] if student else [{"id": sid, "name": parsed["name"]}]),
+                      "contracts": config["contracts"] + rows}
+        if "calendar_start" in config:
+            new_config["calendar_start"] = min(config["calendar_start"], parsed["start"])
+        if "calendar_end" in config:
+            new_config["calendar_end"] = max(config["calendar_end"], parsed["end"])
+        contract_dir = private / "contracts"
+        contract_dir.mkdir(exist_ok=True)
+        contract_file = contract_dir / f"{sid}-{secrets.token_hex(12)}.pdf"
+        contract_file.write_bytes(raw)
+        temp = config_path.with_suffix(".tmp")
+        try:
+            temp.write_text(json.dumps(new_config, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(temp, config_path)
+        except Exception:
+            contract_file.unlink(missing_ok=True)
+            raise
+        reload_config()
+        return jsonify(ok=True, student=parsed["name"], months=parsed["months"])
 
     @app.post("/api/schedule")
     @guard("student")
@@ -278,6 +296,8 @@ def create_app(private=None, verify_google=None, clock=None):
         if not g.term:
             abort(409, "八月為學期間空檔，九月一日起可儲存新學期課表。")
         sid = g.session["sid"]
+        if not any(c["student_id"] == sid for c in active_contracts()):
+            abort(403, "合約聘期已結束。")
         pdf = None
         if "file" in request.files:
             pdf = request.files["file"].read()
@@ -298,6 +318,8 @@ def create_app(private=None, verify_google=None, clock=None):
     def original(sid):
         if g.session["role"] == "student" and sid != g.session["sid"]:
             abort(403, "僅能下載自己的課表。")
+        if g.session["role"] == "student" and not any(c["student_id"] == sid for c in active_contracts()):
+            abort(403, "合約聘期已結束。")
         row = db().execute("SELECT pdf FROM timetable WHERE sid=?", (sid,)).fetchone()
         if not row or not row[0]:
             abort(404, "沒有可下載的原始 PDF。")
@@ -338,17 +360,32 @@ def create_app(private=None, verify_google=None, clock=None):
     def forms():
         data = payload()
         month = data.get("month")
+        if month is None:
+            month = g.today.strftime("%Y-%m")
+        if not isinstance(month, str) or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+            abort(400, "請選擇有效的出勤月份。")
         rows = db().execute("SELECT sid,slots FROM timetable WHERE starts=? AND ends=?",
                             tuple(d.isoformat() for d in g.term) if g.term else ("", ""))
         schedules = {r["sid"]: json.loads(r["slots"]) for r in rows}
-        name, blob = generate_forms({**config, "contracts": term_contracts()},
-                                    month, selection(data), schedules)
+        valid = {c["student_id"] for c in active_contracts(month)}
+        chosen = selection(data)
+        if chosen is not None and not set(chosen) <= valid:
+            abort(400, "所選月份沒有這位學生的有效合約。")
+        name, blob = generate_forms({**config, "contracts": active_contracts(month)},
+                                    month, chosen, schedules)
         return send_file(BytesIO(blob), download_name=name, as_attachment=True)
 
     @app.post("/api/reminders")
     @guard("ta")
     def reminders():
-        ids = selection(payload()) or list(roster)
+        data = payload()
+        month = data.get("month") or g.today.strftime("%Y-%m")
+        if not isinstance(month, str) or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+            abort(400, "請選擇有效的出勤月份。")
+        valid = {c["student_id"] for c in active_contracts(month)}
+        ids = selection(data) or list(valid)
+        if not set(ids) <= valid:
+            abort(400, "所選月份沒有這位學生的有效合約。")
         host, sender = setting("SMTP_HOST"), setting("SMTP_FROM")
         if not host or not sender:
             abort(503, "尚未設定寄信服務，請先設定 SMTP。")

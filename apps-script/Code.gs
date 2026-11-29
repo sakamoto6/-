@@ -45,7 +45,7 @@ function doPost(e){
 }
 function route(req){
   const action=req.action, data=req.data||{}, term=termOf(today());
-  if(action==='config')return {clientId:props().getProperty('GOOGLE_CLIENT_ID'),periods};
+  if(action==='config')return {periods};
   if(action==='login/ta'){
     const cache=sessions(), count=Number(cache.get('ta-fail')||0);
     check(count<20,'嘗試次數過多，請稍後再試。',429);
@@ -55,27 +55,28 @@ function route(req){
     cache.remove('ta-fail');return login('ta','');
   }
   const cfg=catalog(), ids=cfg.students.map(s=>s.id);
+  const validAt=(c,day)=>c.start<=day&&day<=c.end;
+  const validMonth=(c,month)=>c.start.slice(0,7)<=month&&month<=c.end.slice(0,7);
   if(action==='login/student'){
     const id=String(data.studentId||'').trim().toUpperCase();
-    check(ids.includes(id),'學號與名冊不符。',403);
-    const verified=UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token='+encodeURIComponent(data.credential),{muteHttpExceptions:true});
-    check(verified.getResponseCode()===200,'Google 登入驗證失敗。',401);
-    const v=JSON.parse(verified.getContentText());
-    check(v.aud && v.aud===props().getProperty('GOOGLE_CLIENT_ID') && ['accounts.google.com','https://accounts.google.com'].includes(v.iss) && Number(v.exp)>Date.now()/1000 && String(v.email_verified)==='true' && v.sub,'Google 帳戶驗證失敗。',403);
-    const s=readStudent(id);
-    check(s.subject?s.subject===v.sub:(s.email && s.email===String(v.email).toLowerCase() && !ids.some(i=>readStudent(i).subject===v.sub)),'請使用助教為此學號登記的 Google 帳戶。',403);
-    s.subject=v.sub;writeStudent(id,s);return login('student',id);
+    check(cfg.contracts.some(c=>c.student_id===id&&validAt(c,today())),'目前沒有有效聘期的合約，請確認學號。',403);
+    return login('student',id);
   }
   const key='session:'+hash(String(req.token||'')), auth=JSON.parse(sessions().get(key)||'null');
   check(auth,'請重新登入。',401);
   if(action==='logout'){sessions().remove(key);return {ok:true};}
-  const contracts=cfg.contracts.filter(c=>term && c.month>=term[0].slice(0,7) && c.month<=term[1].slice(0,7));
+  if(auth.role==='student')check(cfg.contracts.some(c=>c.student_id===auth.sid&&validAt(c,today())),'合約聘期已結束。',403);
+  const requested=action.startsWith('home?month=')?decodeURIComponent(action.slice(11)):null;
+  const month=(action==='forms'||action==='reminders'?data.month:null)||requested||today().slice(0,7);
+  check(/^\d{4}-(0[1-9]|1[0-2])$/.test(month),'請選擇有效的出勤月份。');
+  const months=[...new Set(cfg.contracts.map(c=>c.month))].sort();
+  const contracts=cfg.contracts.filter(c=>validMonth(c,month));
   function person(id){
     const s=cleanStudent(id), schedule=s.schedule?Object.assign({},s.schedule,{original:Boolean(s.schedule.file)}):null;
     if(schedule)delete schedule.file;
     return Object.assign({},cfg.students.find(p=>p.id===id),{email:s.email||'',schedule});
   }
-  if(action==='home')return auth.role==='ta'?{role:'ta',term,students:ids.map(person),months:[...new Set(contracts.map(c=>c.month))].sort()}:{role:'student',term,student:person(auth.sid)};
+  if(action==='home'||action.startsWith('home?month='))return auth.role==='ta'?{role:'ta',term,month,students:ids.filter(id=>contracts.some(c=>c.student_id===id)).map(person),months}:{role:'student',term,student:person(auth.sid)};
   if(action.startsWith('original/')){
     const id=action.slice(9);check(ids.includes(id)&&(auth.role==='ta'||auth.sid===id),'沒有權限。',403);
     const s=cleanStudent(id);check(s.schedule && s.schedule.file,'沒有原始 PDF。',404);
@@ -91,10 +92,30 @@ function route(req){
     writeStudent(auth.sid,s);if(old)DriveApp.getFileById(old).setTrashed(true);return {ok:true};
   }
   check(auth.role==='ta','此功能僅限助教。',403);
+  if(action==='contracts'){
+    const rows=data.rows;
+    check(Array.isArray(rows)&&rows.length>0&&rows.length<=24&&typeof data.student==='string'&&data.student.length>=2&&data.student.length<=40,'合約資料不完整。');
+    check(typeof data.pdf==='string'&&data.pdf.length<=6990508&&data.pdf.startsWith('JVBERi0'),'請上傳 5 MB 以內的合約 PDF。');
+    const sid=rows[0].student_id;
+    check(/^[A-Z][0-9]{7}$/.test(sid)&&rows.every(c=>c.student_id===sid&&/^\d{4}-(0[1-9]|1[0-2])$/.test(c.month)&&c.start<=c.end&&validMonth(c,c.month)&&c.hours>0&&c.pay_total>0&&c.project),'合約資料不正確。');
+    const student=cfg.students.find(s=>s.id===sid);
+    check(!student||student.name===data.student,'此學號已登記其他姓名，請核對合約。');
+    check(!rows.some(row=>cfg.contracts.some(c=>c.student_id===sid&&c.project===row.project&&c.month===row.month)),'此學生的相同計畫及月份已有合約。',409);
+    const file=folder().createFile(Utilities.newBlob(Utilities.base64Decode(data.pdf),'application/pdf',sid+'-'+today()+'-合約.pdf'));
+    try{
+      const next=Object.assign({},cfg,{students:cfg.students.concat(student?[]:[{id:sid,name:data.student}]),contracts:cfg.contracts.concat(rows)});
+      if(cfg.calendar_start)next.calendar_start=rows.reduce((a,c)=>a<c.start?a:c.start,cfg.calendar_start);
+      if(cfg.calendar_end)next.calendar_end=rows.reduce((a,c)=>a>c.end?a:c.end,cfg.calendar_end);
+      DriveApp.getFileById(props().getProperty('CONFIG_ID')).setContent(JSON.stringify(next));
+    }catch(err){file.setTrashed(true);throw err;}
+    return {ok:true,student:data.student,months:data.months};
+  }
   const id=data.studentId;check(id==null||ids.includes(id),'學號不存在。');
   const selected=data.studentIds;
   check(selected==null||(Array.isArray(selected)&&selected.length>0&&selected.length<=ids.length&&selected.every(i=>ids.includes(i))),'請勾選有效的學生。');
-  const targets=id?[id]:(selected?[...new Set(selected)]:ids);
+  const eligible=ids.filter(i=>contracts.some(c=>c.student_id===i));
+  const targets=id?[id]:(selected?[...new Set(selected)]:eligible);
+  if(action==='forms'||action==='reminders')check(targets.every(i=>eligible.includes(i)),'所選月份沒有這位學生的有效合約。');
   if(action==='contact'){
     const email=String(data.email||'').trim().toLowerCase();
     check(ids.includes(id)&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email),'電子郵件格式錯誤。');

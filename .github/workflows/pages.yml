@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['web/**', 'server/forms.py', 'server/timetable.py', 'server/form-template.xlsx', '.github/workflows/pages.yml']
+    paths: ['web/**', 'server/forms.py', 'server/timetable.py', 'server/contract_parser.py', 'server/form-template.xlsx', '.github/workflows/pages.yml']
 permissions:
   contents: read
   pages: write
@@ -22,7 +22,7 @@ jobs:
       - name: Package the PDF reader and Excel generator
         run: |
           mkdir -p web/runtime
-          cp server/{forms.py,timetable.py,form-template.xlsx} web/runtime/
+          cp server/{forms.py,timetable.py,contract_parser.py,form-template.xlsx} web/runtime/
           python -m pip download --no-deps --only-binary=:all: --platform any -d /tmp/attendance-wheels pdfplumber==0.11.9 pdfminer.six==20251107 charset-normalizer==3.4.4
           cp /tmp/attendance-wheels/pdfplumber*.whl web/runtime/pdfplumber.zip
           cp /tmp/attendance-wheels/pdfminer*.whl web/runtime/pdfminer.zip
@@ -33,11 +33,8 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import fs from 'node:fs';
-          if (!process.env.BACKEND_URL) {
-            fs.writeFileSync('web/config.js', 'window.ATTENDANCE_API = null;\n');
-            process.exit(0);
-          }
-          const origin = new URL(process.env.BACKEND_URL);
+          const backend = process.env.BACKEND_URL || 'https://script.google.com/macros/s/AKfycbyuzQtc_qvCfAhjSMxyMK_UGHjvAfkWkr2kkrO-vos1C8afYNLRkhRhFEpPiv0CdILL/exec';
+          const origin = new URL(backend);
           if (origin.protocol !== 'https:' || origin.username || origin.password) {
             throw new Error('BACKEND_URL must be the HTTPS backend origin.');
           }

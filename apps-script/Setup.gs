@@ -1,7 +1,7 @@
 // Run once from the owner's script editor after setting the three script properties.
 function initializeAttendance(){
   const p=props(), seedId=p.getProperty('IMPORT_FILE_ID');
-  check(seedId && p.getProperty('GOOGLE_CLIENT_ID'),'請先設定匯入檔案 ID 和 Google 用戶端 ID。');
+  check(seedId,'請先設定匯入檔案 ID。');
   const source=DriveApp.getFileById(seedId);
   const seed=JSON.parse(source.getBlob().getDataAsString());
   const password=p.getProperty('INITIAL_TA_PASSWORD');

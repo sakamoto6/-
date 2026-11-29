@@ -5,7 +5,7 @@ const apiOrigin = window.ATTENDANCE_API || '';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const days = Array.from('一二三四五六日');
 let token = sessionStorage.getItem('attendance-session') || '';
-let state, config, credential, loginRole = 'student', month = '', noticeTimer;
+let state, config, loginRole = 'student', month = '', noticeTimer;
 const pending = new Set();
 
 function notify(message) {
@@ -51,10 +51,9 @@ function doOnce(key, button, fn) {
   });
 }
 function signOutLocal() {
-  token = ''; credential = ''; state = null; month = '';
+  token = ''; state = null; month = '';
   sessionStorage.removeItem('attendance-session');
   if (modal.open) modal.close();
-  window.google?.accounts.id.disableAutoSelect();
   login();
 }
 const msgArea = '<p id="pageError" class="error" role="alert"></p>';
@@ -71,7 +70,6 @@ function login() {
 }
 function switchRole(role) {
   loginRole = role;
-  credential = '';
   $('#studentRole').setAttribute('aria-pressed',role==='student');
   $('#taRole').setAttribute('aria-pressed',role==='ta');
   const panel = $('#loginPanel');
@@ -79,41 +77,13 @@ function switchRole(role) {
     panel.innerHTML = '<h2>助教登入</h2><p>查看學生課表、寄送簽名提醒與產生出勤表。</p><form id="loginForm"><label class="field">帳號<input name="username" autocomplete="username" required></label><label class="field">密碼<input type="password" name="password" autocomplete="current-password" required></label><button class="btn full">登入助教工作區</button></form>'+msgArea;
     $('#loginForm').onsubmit = e => { e.preventDefault(); const form=e.currentTarget; doOnce('login', $('button',form), () => submitLogin('ta',Object.fromEntries(new FormData(form)))); };
   } else {
-    panel.innerHTML = '<h2>學生登入</h2><p>使用助教登記的 Google 帳戶登入，再輸入學號確認身分，即可管理本學期課表。</p><div id="googleButton"><button class="google-fallback" id="googleFallback"><b>G</b> 使用 Google 帳戶登入</button></div>'+(config?.localPreview?'<form id="previewForm"><label class="field">本機測試學生<select name="studentId">'+['D0101001','D0101002','D0101003','M0102001','M0102002','P0103001'].map(id=>'<option>'+id+'</option>').join('')+'</select></label><button class="btn full">進入學生測試畫面</button></form>':'')+msgArea;
-    if ($('#previewForm')) $('#previewForm').onsubmit=e=>{e.preventDefault();const form=e.currentTarget;doOnce('login',$('button',form),()=>submitLogin('student-preview',{studentId:form.studentId.value}));};
-    $('#googleFallback').onclick = () => doOnce('google',$('#googleFallback'), async () => {
-      config = await api('config');
-      if (!config.clientId) throw Error('尚未設定 Google 登入，請聯絡助教。');
-      await showGoogle();
-    });
-    if (config?.clientId) showGoogle().catch(e => { if ($('#pageError')) $('#pageError').textContent=e.message; });
+    panel.innerHTML = '<h2>學生登入</h2><p>輸入有效合約對應的學號，即可進入學生工作區。</p><form id="loginForm"><label class="field">學號<input name="studentId" required maxlength="30" autocomplete="off" autocapitalize="characters" placeholder="請輸入學號"></label><button class="btn full">進入學生工作區</button></form>'+msgArea;
+    $('#loginForm').onsubmit=e=>{e.preventDefault();const form=e.currentTarget;doOnce('login',$('button',form),()=>submitLogin('student',{studentId:form.studentId.value}));};
   }
-}
-let googleReady;
-async function showGoogle() {
-  if (!googleReady) {
-    googleReady = new Promise((resolve,reject) => {
-      const s=document.createElement('script'); s.src='https://accounts.google.com/gsi/client'; s.async=true;
-      s.onload=resolve; s.onerror=()=>{googleReady=null;s.remove();reject(Error('Google 登入元件載入失敗，請再試一次。'));};
-      document.head.append(s);
-    });
-  }
-  await googleReady;
-  const host=$('#googleButton');
-  if (!host || loginRole!=='student') return;
-  google.accounts.id.initialize({client_id:config.clientId,callback: result=>{
-    if (loginRole !== 'student' || !$('#loginPanel')) return;
-    credential=result.credential;
-    $('#loginPanel').innerHTML='<h2>確認學生身分</h2><p>輸入合約上的學號，完成登入。</p><form id="idForm"><label class="field">學號<input name="studentId" required maxlength="30" autocomplete="off" autocapitalize="characters" placeholder="請輸入學號"></label><button class="btn full">進入學生工作區</button></form>'+msgArea;
-    $('#idForm input').focus();
-    $('#idForm').onsubmit=e=>{e.preventDefault();const form=e.currentTarget;doOnce('login',$('button',form),()=>submitLogin('student',{credential,studentId:form.studentId.value}));};
-  }});
-  host.replaceChildren();
-  google.accounts.id.renderButton(host,{theme:'outline',size:'large',text:'signin_with',locale:'zh_TW',width:Math.max(200,Math.min(380,host.clientWidth))});
 }
 async function submitLogin(role,data) {
   const result=await api('login/'+role,data);
-  token=result.token; credential=''; sessionStorage.setItem('attendance-session',token);
+  token=result.token; sessionStorage.setItem('attendance-session',token);
   await refresh();
 }
 function termText() {
@@ -145,7 +115,14 @@ function detail(person) {
 }
 async function refresh() {
   if (!config) config=await api('config');
-  state=await api('home');
+  state=await api('home'+(month?'?month='+encodeURIComponent(month):''));
+  if (state.role==='ta') {
+    if (!month) month=state.month;
+    if (state.months.length && !state.months.includes(month)) {
+      month=state.months[state.months.length-1];
+      state=await api('home?month='+encodeURIComponent(month));
+    }
+  }
   $('#headerAction').innerHTML='<button class="link-btn" id="logout">登出</button>';
   $('#logout').onclick=e=>doOnce('logout',e.currentTarget,async()=>{await api('logout',{});signOutLocal();});
   if (state.role==='student') studentHome(); else taHome();
@@ -179,11 +156,11 @@ function editGrid(slots) {
 }
 function taHome() {
   const cards=state.students.map((s,i)=>'<article class="person card"><div class="person-top"><div><label class="person-select"><input type="checkbox" class="student-check" value="'+esc(s.id)+'" aria-label="勾選 '+esc(s.name)+'"><span><strong>'+esc(s.name)+'</strong><br><span class="person-id">'+esc(s.id)+'</span></span></label></div><span class="pill">'+(s.schedule?'已交課表':'未交課表')+'</span></div><p class="email">'+esc(s.email||'尚未登記電子郵件')+'</p><div class="actions" data-index="'+i+'"><button class="link-btn" data-act="view">查看課表</button><button class="link-btn" data-act="email">'+(s.email?'編輯信箱':'新增信箱')+'</button><button class="link-btn" data-act="remind">提醒簽名</button><button class="link-btn" data-act="form">產生出勤表</button></div></article>').join('');
-  const year=Number(new Intl.DateTimeFormat('en-US',{year:'numeric',timeZone:'Asia/Taipei'}).format(new Date()));
-  const monthOptions=Array.from({length:12},(_,i)=>'<option value="'+year+'-'+String(i+1).padStart(2,'0')+'">'+year+' 年 '+(i+1)+' 月</option>').join('');
-  app.innerHTML='<div class="dashboard">'+pageHead('助教','工讀出勤管理')+'<section class="card"><div class="card-header"><h2>出勤表與簽名提醒</h2><label class="align-select">出勤月份<select id="month"><option value="">本學期全部</option>'+monthOptions+'</select></label></div><label class="person-select"><input type="checkbox" id="selectAll">全選學生</label><p id="selectionCount" class="hint">已勾選 0 人</p><div class="actions"><button class="btn" id="allForms" disabled>產生勾選學生出勤表</button><button class="link-btn" id="allReminders" disabled>提醒勾選學生簽名</button></div><p class="hint">出勤表依合約與課表預排。簽名前請依實際出勤核對日期、時段與金額。</p>'+msgArea+'</section><h2 class="roster-heading">學生名單 <span class="pill">'+state.students.length+' 人</span></h2><div class="roster">'+cards+'</div></div>';
-  $('#month').value=month;$('#month').onchange=e=>{month=e.target.value;};
-  const updateSelection=()=>{const total=state.students.length,count=selectedStudents().length;$('#selectionCount').textContent='已勾選 '+count+' 人';$('#allForms').disabled=!count;$('#allReminders').disabled=!count;$('#selectAll').checked=count===total;$('#selectAll').indeterminate=count>0&&count<total;};
+  const monthOptions=state.months.map(m=>'<option value="'+esc(m)+'">'+esc(m.replace('-',' 年 '))+' 月</option>').join('');
+  app.innerHTML='<div class="dashboard">'+pageHead('助教','工讀出勤管理')+'<section class="card"><div class="card-header"><h2>出勤表與簽名提醒</h2><label class="align-select">出勤月份<select id="month">'+monthOptions+'</select></label></div><label class="person-select"><input type="checkbox" id="selectAll">全選學生</label><p id="selectionCount" class="hint">已勾選 0 人</p><div class="actions"><button class="btn" id="allForms" disabled>產生勾選學生出勤表</button><button class="link-btn" id="allReminders" disabled>提醒勾選學生簽名</button></div><p class="hint">出勤表依合約與課表預排。簽名前請依實際出勤核對日期、時段與金額。</p>'+msgArea+'</section><section class="card"><h2>合約管理</h2><p class="hint">上傳校方文字版 PDF 合約。合約內無學號欄位，請輸入對應學號；姓名、聘期、計畫與薪資會由 PDF 擷取。</p><form id="contractForm"><label class="field">學號<input name="studentId" required maxlength="8" pattern="[A-Za-z][0-9]{7}" autocapitalize="characters"></label><label class="field">健保狀態<select name="insuranceBasis" required><option value="school">依校方合約</option><option value="outside_employer">校外雇主投保</option><option value="limited_student">學生兼任限制</option></select></label><label class="field">合約 PDF<input type="file" name="file" accept=".pdf,application/pdf" required></label><button class="btn">上傳合約</button></form></section><h2 class="roster-heading">學生名單 <span class="pill">'+state.students.length+' 人</span></h2><div class="roster">'+(cards||'<p class="empty">此月份沒有有效合約的學生。</p>')+'</div></div>';
+  $('#month').value=month;$('#month').onchange=e=>{month=e.target.value;doOnce('month',e.target,refresh);};
+  $('#contractForm').onsubmit=e=>{e.preventDefault();const form=e.currentTarget;doOnce('contract',$('button',form),async()=>{const data=new FormData(form);const r=await api('contracts',data);await refresh();notify(r.student+'的合約已新增');});};
+  const updateSelection=()=>{const total=state.students.length,count=selectedStudents().length;$('#selectionCount').textContent='已勾選 '+count+' 人';$('#allForms').disabled=!count;$('#allReminders').disabled=!count;$('#selectAll').checked=total>0&&count===total;$('#selectAll').indeterminate=count>0&&count<total;};
   $('#selectAll').onchange=e=>{document.querySelectorAll('.student-check').forEach(b=>b.checked=e.target.checked);updateSelection();};
   document.querySelectorAll('.student-check').forEach(b=>b.onchange=updateSelection);
   $('#allForms').onclick=e=>forms(null,e.currentTarget,selectedStudents());
@@ -199,7 +176,7 @@ function taHome() {
 }
 function selectedStudents(){return [...document.querySelectorAll('.student-check:checked')].map(b=>b.value);}
 function contact(s) {
-  dialog(s.name+'的電子郵件','<form id="emailForm"><label class="field">電子郵件<input required type="email" maxlength="254" value="'+esc(s.email)+'" name="email" autocomplete="off"></label><p class="hint">首度登入以此 Google 信箱核對學號。簽名提醒也會寄到這個地址。</p><div class="modal-foot"><button class="btn">儲存信箱</button></div></form>');
+  dialog(s.name+'的電子郵件','<form id="emailForm"><label class="field">電子郵件<input required type="email" maxlength="254" value="'+esc(s.email)+'" name="email" autocomplete="off"></label><p class="hint">簽名提醒會寄到這個地址。</p><div class="modal-foot"><button class="btn">儲存信箱</button></div></form>');
   $('#emailForm').onsubmit=e=>{e.preventDefault();const form=e.currentTarget;doOnce('contact',$('button',form),async()=>{await api('contact',{studentId:s.id,email:form.email.value});modal.close();await refresh();notify('電子郵件已儲存');});};
 }
 function reminder(s,selectedIds=null) {
@@ -207,7 +184,7 @@ function reminder(s,selectedIds=null) {
   const missing=people.filter(x=>!x.email).map(x=>x.name);
   dialog('寄送簽名提醒','<p>收件人：'+(recipients.length?recipients.map(x=>esc(x.name)+'（'+esc(x.email)+'）').join('、'):'尚無可寄送的信箱')+'</p>'+(missing.length?'<p class="hint">尚未登記信箱：'+esc(missing.join('、'))+'</p>':'')+(recipients.length?'<div class="modal-foot"><button class="btn" id="sendMail">寄送 '+recipients.length+' 封提醒</button></div>':''));
   if ($('#sendMail')) $('#sendMail').onclick=e=>doOnce('sendMail',e.currentTarget,async()=>{
-    const r=await api('reminders',s?{studentId:s.id}:{studentIds:selectedIds});
+    const r=await api('reminders',s?{studentId:s.id,month}:{studentIds:selectedIds,month});
     dialog('提醒寄送結果','<p>寄信服務已接受 '+r.sent.length+' 封提醒。</p>'+(r.sent.length?'<p class="hint">'+esc(r.sent.join('、'))+'</p>':'')+(r.failed.length?'<p class="error">'+esc(r.failed.join('、'))+'</p>':''));
   });
 }
