@@ -42,6 +42,6 @@ async function gasApi(endpoint,action,data,session,sid){
   if(action!=='forms')return v;
   const {py}=await attendanceRuntime();
   py.globals.set('request_data',JSON.stringify({...v,...data}));
-  const out=JSON.parse(py.runPython("import json,base64\nfrom forms import generate_forms\nr=json.loads(request_data)\nn,b=generate_forms(r['config'],r.get('month'),[r['studentId']] if r.get('studentId') else None,r['schedules'])\njson.dumps([n,base64.b64encode(b).decode()])"));
+  const out=JSON.parse(py.runPython("import json,base64\nfrom forms import generate_forms\nr=json.loads(request_data)\nn,b=generate_forms(r['config'],r.get('month'),[r['studentId']] if r.get('studentId') else r.get('studentIds'),r['schedules'])\njson.dumps([n,base64.b64encode(b).decode()])"));
   return new Response(Uint8Array.from(atob(out[1]),c=>c.charCodeAt(0)),{headers:{'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(out[0])}});
 }

@@ -321,6 +321,12 @@ def create_app(private=None, verify_google=None, clock=None):
 
     def selection(data):
         sid = data.get("studentId")
+        ids = data.get("studentIds")
+        if ids is not None:
+            if not isinstance(ids, list) or not ids or len(ids) > len(roster) or any(
+                    not isinstance(item, str) or item not in roster for item in ids):
+                abort(400, "請勾選有效的學生。")
+            return list(dict.fromkeys(ids))
         if sid is None:
             return None
         if not isinstance(sid, str) or sid not in roster:

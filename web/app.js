@@ -178,11 +178,14 @@ function editGrid(slots) {
   $('#saveGrid').onclick=e=>doOnce('save',e.currentTarget,async()=>{await api('schedule',{slots:[...chosen]});modal.close();await refresh();notify('課表已儲存');});
 }
 function taHome() {
-  const cards=state.students.map((s,i)=>'<article class="person card"><div class="person-top"><div><h3>'+esc(s.name)+'</h3><span class="person-id">'+esc(s.id)+'</span></div><span class="pill">'+(s.schedule?'已交課表':'未交課表')+'</span></div><p class="email">'+esc(s.email||'尚未登記電子郵件')+'</p><div class="actions" data-index="'+i+'"><button class="link-btn" data-act="view">查看課表</button><button class="link-btn" data-act="email">'+(s.email?'編輯信箱':'新增信箱')+'</button><button class="link-btn" data-act="remind">提醒簽名</button><button class="link-btn" data-act="form">產生出勤表</button></div></article>').join('');
-  app.innerHTML='<div class="dashboard">'+pageHead('助教','工讀出勤管理')+'<section class="card"><div class="card-header"><h2>出勤表與簽名提醒</h2><label class="align-select">出勤月份<select id="month"><option value="">本學期全部</option>'+state.months.map(m=>'<option>'+esc(m)+'</option>').join('')+'</select></label></div><div class="actions"><button class="btn" id="allForms">產生全體出勤表</button><button class="link-btn" id="allReminders">一鍵提醒簽名</button></div><p class="hint">出勤表依合約與課表預排。簽名前請依實際出勤核對日期、時段與金額。</p>'+msgArea+'</section><h2 class="roster-heading">學生名單 <span class="pill">'+state.students.length+' 人</span></h2><div class="roster">'+cards+'</div></div>';
+  const cards=state.students.map((s,i)=>'<article class="person card"><div class="person-top"><div><label class="person-select"><input type="checkbox" class="student-check" value="'+esc(s.id)+'" aria-label="勾選 '+esc(s.name)+'"><span><strong>'+esc(s.name)+'</strong><br><span class="person-id">'+esc(s.id)+'</span></span></label></div><span class="pill">'+(s.schedule?'已交課表':'未交課表')+'</span></div><p class="email">'+esc(s.email||'尚未登記電子郵件')+'</p><div class="actions" data-index="'+i+'"><button class="link-btn" data-act="view">查看課表</button><button class="link-btn" data-act="email">'+(s.email?'編輯信箱':'新增信箱')+'</button><button class="link-btn" data-act="remind">提醒簽名</button><button class="link-btn" data-act="form">產生出勤表</button></div></article>').join('');
+  app.innerHTML='<div class="dashboard">'+pageHead('助教','工讀出勤管理')+'<section class="card"><div class="card-header"><h2>出勤表與簽名提醒</h2><label class="align-select">出勤月份<select id="month"><option value="">本學期全部</option>'+state.months.map(m=>'<option>'+esc(m)+'</option>').join('')+'</select></label></div><label class="person-select"><input type="checkbox" id="selectAll">全選學生</label><p id="selectionCount" class="hint">已勾選 0 人</p><div class="actions"><button class="btn" id="allForms" disabled>產生勾選學生出勤表</button><button class="link-btn" id="allReminders" disabled>提醒勾選學生簽名</button></div><p class="hint">出勤表依合約與課表預排。簽名前請依實際出勤核對日期、時段與金額。</p>'+msgArea+'</section><h2 class="roster-heading">學生名單 <span class="pill">'+state.students.length+' 人</span></h2><div class="roster">'+cards+'</div></div>';
   $('#month').value=month;$('#month').onchange=e=>{month=e.target.value;};
-  $('#allForms').onclick=e=>forms(null,e.currentTarget);
-  $('#allReminders').onclick=()=>reminder(null);
+  const updateSelection=()=>{const total=state.students.length,count=selectedStudents().length;$('#selectionCount').textContent='已勾選 '+count+' 人';$('#allForms').disabled=!count;$('#allReminders').disabled=!count;$('#selectAll').checked=count===total;$('#selectAll').indeterminate=count>0&&count<total;};
+  $('#selectAll').onchange=e=>{document.querySelectorAll('.student-check').forEach(b=>b.checked=e.target.checked);updateSelection();};
+  document.querySelectorAll('.student-check').forEach(b=>b.onchange=updateSelection);
+  $('#allForms').onclick=e=>forms(null,e.currentTarget,selectedStudents());
+  $('#allReminders').onclick=()=>reminder(null,selectedStudents());
   $('.roster').onclick=e=>{
     const b=e.target.closest('button[data-act]'); if (!b) return;
     const s=state.students[Number(b.parentElement.dataset.index)];
@@ -192,23 +195,24 @@ function taHome() {
     if (b.dataset.act==='form') forms(s,b);
   };
 }
+function selectedStudents(){return [...document.querySelectorAll('.student-check:checked')].map(b=>b.value);}
 function contact(s) {
   dialog(s.name+'的電子郵件','<form id="emailForm"><label class="field">電子郵件<input required type="email" maxlength="254" value="'+esc(s.email)+'" name="email" autocomplete="off"></label><p class="hint">首度登入以此 Google 信箱核對學號。簽名提醒也會寄到這個地址。</p><div class="modal-foot"><button class="btn">儲存信箱</button></div></form>');
   $('#emailForm').onsubmit=e=>{e.preventDefault();const form=e.currentTarget;doOnce('contact',$('button',form),async()=>{await api('contact',{studentId:s.id,email:form.email.value});modal.close();await refresh();notify('電子郵件已儲存');});};
 }
-function reminder(s) {
-  const people=s?[s]:state.students, recipients=people.filter(x=>x.email);
+function reminder(s,selectedIds=null) {
+  const people=s?[s]:state.students.filter(x=>selectedIds?.includes(x.id)), recipients=people.filter(x=>x.email);
   const missing=people.filter(x=>!x.email).map(x=>x.name);
   dialog('寄送簽名提醒','<p>收件人：'+(recipients.length?recipients.map(x=>esc(x.name)+'（'+esc(x.email)+'）').join('、'):'尚無可寄送的信箱')+'</p>'+(missing.length?'<p class="hint">尚未登記信箱：'+esc(missing.join('、'))+'</p>':'')+(recipients.length?'<div class="modal-foot"><button class="btn" id="sendMail">寄送 '+recipients.length+' 封提醒</button></div>':''));
   if ($('#sendMail')) $('#sendMail').onclick=e=>doOnce('sendMail',e.currentTarget,async()=>{
-    const r=await api('reminders',{studentId:s?.id??null});
+    const r=await api('reminders',s?{studentId:s.id}:{studentIds:selectedIds});
     dialog('提醒寄送結果','<p>寄信服務已接受 '+r.sent.length+' 封提醒。</p>'+(r.sent.length?'<p class="hint">'+esc(r.sent.join('、'))+'</p>':'')+(r.failed.length?'<p class="error">'+esc(r.failed.join('、'))+'</p>':''));
   });
 }
-function forms(s,button) {
+function forms(s,button,selectedIds=null) {
   doOnce('forms',button,async()=>{
     $('#pageError').textContent='';
-    const r=await api('forms',{studentId:s?.id??null,month:month||null},true);
+    const r=await api('forms',{studentId:s?.id??null,studentIds:selectedIds,month:month||null},true);
     const disposition=r.headers.get('Content-Disposition')||'';
     const match=disposition.match(/filename\*=UTF-8''([^;]+)/i);
     await download(r,match?decodeURIComponent(match[1]):'工讀出勤表'+(r.headers.get('Content-Type')?.includes('zip')?'.zip':'.xlsx'));

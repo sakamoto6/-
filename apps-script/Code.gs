@@ -92,6 +92,9 @@ function route(req){
   }
   check(auth.role==='ta','此功能僅限助教。',403);
   const id=data.studentId;check(id==null||ids.includes(id),'學號不存在。');
+  const selected=data.studentIds;
+  check(selected==null||(Array.isArray(selected)&&selected.length>0&&selected.length<=ids.length&&selected.every(i=>ids.includes(i))),'請勾選有效的學生。');
+  const targets=id?[id]:(selected?[...new Set(selected)]:ids);
   if(action==='contact'){
     const email=String(data.email||'').trim().toLowerCase();
     check(ids.includes(id)&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email),'電子郵件格式錯誤。');
@@ -100,15 +103,15 @@ function route(req){
   }
   if(action==='reminders'){
     const sent=[], failed=[];
-    for(const sid of id?[id]:ids){
+    for(const sid of targets){
       const p=person(sid);if(!p.email){failed.push(p.name+'（未登記信箱）');continue;}
       try{MailApp.sendEmail(p.email,'工讀出勤表簽名提醒',p.name+'同學您好，請與助教核對實際出勤日期、時段與工時，並前來簽署工讀出勤表。');sent.push(p.name);}
       catch(err){failed.push(p.name+'（寄送失敗或配額不足）');}
     }return {sent,failed};
   }
   if(action==='forms'){
-    const schedules={};(id?[id]:ids).forEach(i=>{const s=person(i).schedule;if(s)schedules[i]=s.slots;});
-    return {config:Object.assign({},cfg,{contracts:contracts.filter(c=>!id||c.student_id===id)}),schedules};
+    const schedules={};targets.forEach(i=>{const s=person(i).schedule;if(s)schedules[i]=s.slots;});
+    return {config:Object.assign({},cfg,{contracts:contracts.filter(c=>targets.includes(c.student_id))}),schedules};
   }
   check(false,'找不到功能。',404);
 }

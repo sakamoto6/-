@@ -753,3 +753,4 @@ dialog::backdrop {
     gap:6px
   }
 }
+.person-select { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; } .person-select input { width: 18px; height: 18px; accent-color: var(--blue); flex: none; }
