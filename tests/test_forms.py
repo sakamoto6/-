@@ -85,6 +85,17 @@ class AttendanceFormTests(unittest.TestCase):
             self.assertTrue(filename.endswith(".zip"))
             self.assertEqual(len(bundle.namelist()), 2)
 
+    def test_selected_students_and_month_are_exact(self):
+        self.config["students"].append({"id": "S02", "name": "第二位學生"})
+        self.config["contracts"].append(contract(student_id="S02", project="B", month="2026-11",
+                                                start="2026-11-01", end="2026-11-30"))
+        schedules = {"S01": [], "S02": []}
+        name, data = generate_forms(self.config, None, ["S02"], schedules)
+        self.assertIn("S02", name)
+        self.assertNotIn("S01", name)
+        with self.assertRaisesRegex(ValueError, "第二位學生.*本月沒有合約"):
+            generate_forms(self.config, "2026-10", ["S02"], schedules)
+
 
 if __name__ == "__main__":
     unittest.main()
