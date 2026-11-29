@@ -11,6 +11,11 @@ function termOf(day) {
 function check(ok,msg,status) { if(!ok) {const e=new Error(msg);e.status=status||400;throw e;} }
 function hash(text) {return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,text,Utilities.Charset.UTF_8));}
 function sessions(){return CacheService.getScriptCache();}
+function doGet(){
+  const ready=Boolean(props().getProperty('CONFIG_ID'));
+  return ContentService.createTextOutput(ready?'出勤手帳後端已就緒，請從 GitHub Pages 網站登入。':'出勤手帳後端尚未匯入資料。')
+    .setMimeType(ContentService.MimeType.TEXT);
+}
 function login(role,sid){
   const token=Utilities.getUuid()+Utilities.getUuid();
   sessions().put('session:'+hash(token),JSON.stringify({role,sid}),21600);

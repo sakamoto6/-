@@ -1,10 +1,10 @@
-// Run once from the owner's script editor after setting the three script properties.
+// Run once from the owner's script editor after setting IMPORT_FILE_ID.
 function initializeAttendance(){
   const p=props(), seedId=p.getProperty('IMPORT_FILE_ID');
   check(seedId,'請先設定匯入檔案 ID。');
   const source=DriveApp.getFileById(seedId);
   const seed=JSON.parse(source.getBlob().getDataAsString());
-  const password=p.getProperty('INITIAL_TA_PASSWORD');
+  const password=p.getProperty('INITIAL_TA_PASSWORD') || (!p.getProperty('TA_HASH')?'123456789':'');
   check(password || p.getProperty('TA_HASH'),'請設定助教初始密碼。');
   const lock=LockService.getScriptLock();lock.waitLock(25000);
   try{

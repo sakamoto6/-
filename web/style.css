@@ -541,12 +541,6 @@ h3 {
   font-size:.89rem
 }
 
-.person .email {
-  overflow-wrap:anywhere;
-  font-size:.94rem;
-  margin-bottom:14px
-}
-
 .empty {
   padding:28px 12px;
   text-align:center;
