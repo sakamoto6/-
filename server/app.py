@@ -173,7 +173,17 @@ def create_app(private=None, verify_google=None, clock=None):
 
     @app.get("/api/config")
     def public_config():
-        return jsonify(clientId=setting("GOOGLE_CLIENT_ID"), periods=PERIODS)
+        local_preview = request.remote_addr in {"127.0.0.1", "::1"} and request.host.split(":")[0] in {"127.0.0.1", "localhost"}
+        return jsonify(clientId=setting("GOOGLE_CLIENT_ID"), periods=PERIODS, localPreview=local_preview)
+
+    @app.post("/api/login/student-preview")
+    def login_student_preview():
+        if request.remote_addr not in {"127.0.0.1", "::1"} or request.host.split(":")[0] not in {"127.0.0.1", "localhost"}:
+            abort(404)
+        sid = field(payload(), "studentId").upper()
+        if sid not in roster:
+            abort(400, "請選擇測試學生。")
+        return session_token("student", sid)
 
     def login_attempt():
         ip = request.remote_addr or ""

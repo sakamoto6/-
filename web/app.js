@@ -79,7 +79,8 @@ function switchRole(role) {
     panel.innerHTML = '<h2>助教登入</h2><p>查看學生課表、寄送簽名提醒與產生出勤表。</p><form id="loginForm"><label class="field">帳號<input name="username" autocomplete="username" required></label><label class="field">密碼<input type="password" name="password" autocomplete="current-password" required></label><button class="btn full">登入助教工作區</button></form>'+msgArea;
     $('#loginForm').onsubmit = e => { e.preventDefault(); const form=e.currentTarget; doOnce('login', $('button',form), () => submitLogin('ta',Object.fromEntries(new FormData(form)))); };
   } else {
-    panel.innerHTML = '<h2>學生登入</h2><p>使用助教登記的 Google 帳戶登入，再輸入學號確認身分，即可管理本學期課表。</p><div id="googleButton"><button class="google-fallback" id="googleFallback"><b>G</b> 使用 Google 帳戶登入</button></div>'+msgArea;
+    panel.innerHTML = '<h2>學生登入</h2><p>使用助教登記的 Google 帳戶登入，再輸入學號確認身分，即可管理本學期課表。</p><div id="googleButton"><button class="google-fallback" id="googleFallback"><b>G</b> 使用 Google 帳戶登入</button></div>'+(config?.localPreview?'<form id="previewForm"><label class="field">本機測試學生<select name="studentId">'+['D0101001','D0101002','D0101003','M0102001','M0102002','P0103001'].map(id=>'<option>'+id+'</option>').join('')+'</select></label><button class="btn full">進入學生測試畫面</button></form>':'')+msgArea;
+    if ($('#previewForm')) $('#previewForm').onsubmit=e=>{e.preventDefault();const form=e.currentTarget;doOnce('login',$('button',form),()=>submitLogin('student-preview',{studentId:form.studentId.value}));};
     $('#googleFallback').onclick = () => doOnce('google',$('#googleFallback'), async () => {
       config = await api('config');
       if (!config.clientId) throw Error('尚未設定 Google 登入，請聯絡助教。');
@@ -224,7 +225,7 @@ async function start() {
   try {
     config=await api('config');
     if (token) await refresh();
-    else if (loginRole==='student' && config.clientId) await showGoogle();
+    else if (loginRole==='student') switchRole('student');
   } catch(e) { if ($('#pageError')) $('#pageError').textContent=e.message; }
 }
 start();
