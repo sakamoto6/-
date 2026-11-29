@@ -16,6 +16,7 @@ function notify(message) {
   noticeTimer = setTimeout(() => { node.hidden = true; }, 8000);
 }
 async function api(path, data, file = false) {
+  if (apiOrigin.startsWith('https://script.google.com/')) return gasApi(apiOrigin,path,data,token,state?.student?.id);
   if (window.ATTENDANCE_API === null) throw Error('網站已發布，管理者尚未連接出勤後端。');
   const headers = {};
   if (token) headers.Authorization = 'Bearer ' + token;

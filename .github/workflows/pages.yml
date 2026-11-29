@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['web/**', '.github/workflows/pages.yml']
+    paths: ['web/**', 'server/forms.py', 'server/timetable.py', 'server/form-template.xlsx', '.github/workflows/pages.yml']
 permissions:
   contents: read
   pages: write
@@ -19,6 +19,14 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Package the PDF reader and Excel generator
+        run: |
+          mkdir -p web/runtime
+          cp server/{forms.py,timetable.py,form-template.xlsx} web/runtime/
+          python -m pip download --no-deps --only-binary=:all: --platform any -d /tmp/attendance-wheels pdfplumber==0.11.9 pdfminer.six==20251107 charset-normalizer==3.4.4
+          cp /tmp/attendance-wheels/pdfplumber*.whl web/runtime/pdfplumber.zip
+          cp /tmp/attendance-wheels/pdfminer*.whl web/runtime/pdfminer.zip
+          cp /tmp/attendance-wheels/charset*.whl web/runtime/charset.zip
       - name: Set the HTTPS API origin
         env:
           BACKEND_URL: ${{ vars.BACKEND_URL }}
@@ -33,7 +41,8 @@ jobs:
           if (origin.protocol !== 'https:' || origin.username || origin.password) {
             throw new Error('BACKEND_URL must be the HTTPS backend origin.');
           }
-          fs.writeFileSync('web/config.js', 'window.ATTENDANCE_API = ' + JSON.stringify(origin.origin) + ';\n');
+          const url = origin.hostname === 'script.google.com' ? origin.href : origin.origin;
+          fs.writeFileSync('web/config.js', 'window.ATTENDANCE_API = ' + JSON.stringify(url) + ';\n');
           JS
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

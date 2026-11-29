@@ -1,4 +1,7 @@
 private/
+.clasp.json
+apps-script/.clasp.json
+.clasprc.json
 .deps/
 .venv/
 .env

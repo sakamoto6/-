@@ -1,0 +1,114 @@
+const props = () => PropertiesService.getScriptProperties();
+const today = () => Utilities.formatDate(new Date(),'Asia/Taipei','yyyy-MM-dd');
+const periods = Array.from({length:10},(_,i)=>[String(8+i).padStart(2,'0')+':10',String(9+i).padStart(2,'0')+':00']).concat([['18:30','19:20'],['19:25','20:15'],['20:25','21:15'],['21:20','22:10']]);
+function termOf(day) {
+  const y=Number(day.slice(0,4)), m=Number(day.slice(5,7));
+  if(m===8) return null;
+  if(m>=2 && m<=7) return [y+'-02-01',y+'-07-31'];
+  const first=m===1?y-1:y;
+  return [first+'-09-01',(first+1)+'-01-31'];
+}
+function check(ok,msg,status) { if(!ok) {const e=new Error(msg);e.status=status||400;throw e;} }
+function hash(text) {return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,text,Utilities.Charset.UTF_8));}
+function sessions(){return CacheService.getScriptCache();}
+function login(role,sid){
+  const token=Utilities.getUuid()+Utilities.getUuid();
+  sessions().put('session:'+hash(token),JSON.stringify({role,sid}),21600);
+  return {token,role};
+}
+function folder(){return DriveApp.getFolderById(props().getProperty('FOLDER_ID'));}
+function catalog(){return JSON.parse(DriveApp.getFileById(props().getProperty('CONFIG_ID')).getBlob().getDataAsString());}
+function readStudent(id){return JSON.parse(props().getProperty('s:'+id)||'{}');}
+function writeStudent(id,s){props().setProperty('s:'+id,JSON.stringify(s));}
+function cleanStudent(id){
+  const s=readStudent(id);
+  if(s.schedule && s.schedule.ends<today()){
+    if(s.schedule.file) DriveApp.getFileById(s.schedule.file).setTrashed(true);
+    delete s.schedule;writeStudent(id,s);
+  }
+  return s;
+}
+function cleanExpired(){
+  const lock=LockService.getScriptLock();lock.waitLock(25000);
+  try{catalog().students.forEach(p=>cleanStudent(p.id));}finally{lock.releaseLock();}
+}
+function doPost(e){
+  const lock=LockService.getScriptLock();
+  let result;
+  try{
+    const req=JSON.parse(e.postData.contents);
+    lock.waitLock(25000);
+    result={ok:true,value:route(req)};
+  }catch(err){result={ok:false,status:err.status||503,error:err.status?err.message:'服務暫時無法處理，請稍後重試或聯絡助教。'};}
+  finally{if(lock.hasLock())lock.releaseLock();}
+  return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+}
+function route(req){
+  const action=req.action, data=req.data||{}, term=termOf(today());
+  if(action==='config')return {clientId:props().getProperty('GOOGLE_CLIENT_ID'),periods};
+  if(action==='login/ta'){
+    const cache=sessions(), count=Number(cache.get('ta-fail')||0);
+    check(count<20,'嘗試次數過多，請稍後再試。',429);
+    if(data.username!=='AITA' || !props().getProperty('TA_HASH') || hash(props().getProperty('SALT')+data.password)!==props().getProperty('TA_HASH')){
+      cache.put('ta-fail',String(count+1),600);check(false,'帳號或密碼錯誤。',401);
+    }
+    cache.remove('ta-fail');return login('ta','');
+  }
+  const cfg=catalog(), ids=cfg.students.map(s=>s.id);
+  if(action==='login/student'){
+    const id=String(data.studentId||'').trim().toUpperCase();
+    check(ids.includes(id),'學號與名冊不符。',403);
+    const verified=UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token='+encodeURIComponent(data.credential),{muteHttpExceptions:true});
+    check(verified.getResponseCode()===200,'Google 登入驗證失敗。',401);
+    const v=JSON.parse(verified.getContentText());
+    check(v.aud && v.aud===props().getProperty('GOOGLE_CLIENT_ID') && ['accounts.google.com','https://accounts.google.com'].includes(v.iss) && Number(v.exp)>Date.now()/1000 && String(v.email_verified)==='true' && v.sub,'Google 帳戶驗證失敗。',403);
+    const s=readStudent(id);
+    check(s.subject?s.subject===v.sub:(s.email && s.email===String(v.email).toLowerCase() && !ids.some(i=>readStudent(i).subject===v.sub)),'請使用助教為此學號登記的 Google 帳戶。',403);
+    s.subject=v.sub;writeStudent(id,s);return login('student',id);
+  }
+  const key='session:'+hash(String(req.token||'')), auth=JSON.parse(sessions().get(key)||'null');
+  check(auth,'請重新登入。',401);
+  if(action==='logout'){sessions().remove(key);return {ok:true};}
+  const contracts=cfg.contracts.filter(c=>term && c.month>=term[0].slice(0,7) && c.month<=term[1].slice(0,7));
+  function person(id){
+    const s=cleanStudent(id), schedule=s.schedule?Object.assign({},s.schedule,{original:Boolean(s.schedule.file)}):null;
+    if(schedule)delete schedule.file;
+    return Object.assign({},cfg.students.find(p=>p.id===id),{email:s.email||'',schedule});
+  }
+  if(action==='home')return auth.role==='ta'?{role:'ta',term,students:ids.map(person),months:[...new Set(contracts.map(c=>c.month))].sort()}:{role:'student',term,student:person(auth.sid)};
+  if(action.startsWith('original/')){
+    const id=action.slice(9);check(ids.includes(id)&&(auth.role==='ta'||auth.sid===id),'沒有權限。',403);
+    const s=cleanStudent(id);check(s.schedule && s.schedule.file,'沒有原始 PDF。',404);
+    return {bytes:Utilities.base64Encode(DriveApp.getFileById(s.schedule.file).getBlob().getBytes())};
+  }
+  if(action==='schedule'){
+    check(auth.role==='student','沒有權限。',403);check(term,'八月為學期間空檔。');
+    check(Array.isArray(data.slots)&&data.slots.length<=98&&data.slots.every(s=>typeof s==='string'&&/^[1-7]-(?:[1-9]|1[0-4])$/.test(s)),'課表節次格式錯誤。');
+    const s=cleanStudent(auth.sid),old=s.schedule?.file;let file=null;
+    if(data.pdf){check(data.pdf.length<=6990508 && data.pdf.startsWith('JVBERi0'),'請選擇 5 MB 以內的 PDF。');
+      file=folder().createFile(Utilities.newBlob(Utilities.base64Decode(data.pdf),'application/pdf',auth.sid+'.pdf')).getId();}
+    s.schedule={starts:term[0],ends:term[1],slots:[...new Set(data.slots)],updated:today(),file};
+    writeStudent(auth.sid,s);if(old)DriveApp.getFileById(old).setTrashed(true);return {ok:true};
+  }
+  check(auth.role==='ta','此功能僅限助教。',403);
+  const id=data.studentId;check(id==null||ids.includes(id),'學號不存在。');
+  if(action==='contact'){
+    const email=String(data.email||'').trim().toLowerCase();
+    check(ids.includes(id)&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email),'電子郵件格式錯誤。');
+    check(!ids.some(i=>i!==id&&readStudent(i).email===email),'信箱已登記於其他學號。');
+    const s=readStudent(id);s.email=email;writeStudent(id,s);return {ok:true};
+  }
+  if(action==='reminders'){
+    const sent=[], failed=[];
+    for(const sid of id?[id]:ids){
+      const p=person(sid);if(!p.email){failed.push(p.name+'（未登記信箱）');continue;}
+      try{MailApp.sendEmail(p.email,'工讀出勤表簽名提醒',p.name+'同學您好，請與助教核對實際出勤日期、時段與工時，並前來簽署工讀出勤表。');sent.push(p.name);}
+      catch(err){failed.push(p.name+'（寄送失敗或配額不足）');}
+    }return {sent,failed};
+  }
+  if(action==='forms'){
+    const schedules={};(id?[id]:ids).forEach(i=>{const s=person(i).schedule;if(s)schedules[i]=s.slots;});
+    return {config:Object.assign({},cfg,{contracts:contracts.filter(c=>!id||c.student_id===id)}),schedules};
+  }
+  check(false,'找不到功能。',404);
+}

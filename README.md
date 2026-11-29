@@ -1,5 +1,17 @@
 # 出勤手帳
 
+## GitHub Pages 與 Google Apps Script
+
+雲端版的入口沿用 GitHub Pages。Apps Script 以部署者身分管理私有 Drive 檔案、學生帳戶綁定、課表與寄信。學生僅需授權 Google 登入；簽名提醒由部署者授權的 MailApp 寄出。Excel 排班與文字版課表解析沿用本機 Python 程式，在已登入者的瀏覽器透過 WebAssembly 執行。
+
+1. 以擁有後端的 Google 帳戶登入 clasp，開啟 Apps Script API，將 `apps-script/` 內的兩份程式與 manifest 上傳至私人獨立指令碼專案。
+2. 在 Google Cloud 建立 Web OAuth Client，把 Pages 的來源 `https://sakamoto6.github.io` 加入授權 JavaScript 來源。在指令碼屬性填入 `GOOGLE_CLIENT_ID`。
+3. 在本機執行 `python apps-script-export.py`，將 `private/apps-script-import.json` 上傳到部署者私人 Drive。在指令碼屬性設定 `IMPORT_FILE_ID` 和 `INITIAL_TA_PASSWORD`。從編輯器執行 `initializeAttendance` 並授權，完成後匯入檔移至垃圾桶，初始密碼屬性會被移除。
+4. 以網頁應用程式部署，執行身分選部署者，存取設定選「所有人」。每項私人資料操作會另外驗證系統登入身分與權限。把回傳的完整 `https://script.google.com/macros/s/.../exec` 設為 GitHub Actions 變數 `BACKEND_URL` 並重新執行 Pages 發布。若學校帳戶禁止此部署模式，需由管理者允許或使用其他獲授權帳戶。
+5. 從 Pages 登入，驗證課表、個別與整批 Excel；先寄一封至指定測試信箱，再啟用全體提醒。學期到期的課表會停止顯示，原始 PDF 移到 Drive 垃圾桶。Google 的每日觸發器清理逾期資料，存取學生資料時也會檢查效期。
+
+以下為既有本機版本與 Python 主機部署說明。
+
 大學工讀生與助教共用的繁體中文出勤系統。前端可部署到 GitHub Pages，Python 後端負責驗證身分、儲存課表、寄信和產生 Excel。前後端也可在同一台主機上運行。
 
 ## 在這個工作區使用
