@@ -230,9 +230,9 @@ def generate_forms(config, month, selected_ids, schedules):
     The caller supplies only confirmed timetables covering the requested month.
     A present empty list represents a confirmed term with no scheduled classes.
     """
-    if not isinstance(month, str) or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+    if month is not None and (not isinstance(month, str) or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month)):
         raise ValueError("請選擇有效的出勤月份。")
-    contracts = [c for c in config["contracts"] if c["month"] == month]
+    contracts = [c for c in config["contracts"] if month is None or c["month"] == month]
     by_id = defaultdict(list)
     for c in contracts:
         by_id[c["student_id"]].append(c)
@@ -253,10 +253,12 @@ def generate_forms(config, month, selected_ids, schedules):
             issues.append(f"{name}：缺少適用於該月的有效課表。")
             continue
         try:
-            shifts = _allocate(by_id[sid], schedules[sid], holidays, bounds)
+            semester_contracts = [c for c in config["contracts"] if c["student_id"] == sid]
+            shifts = _allocate(semester_contracts, schedules[sid], holidays, bounds)
             for c in by_id[sid]:
-                filename = f"{_filename(name)}_{_filename(sid)}_{month}_{_filename(c['project'])}_待核對.xlsx"
-                files.append((filename, _workbook(students[sid], c, shifts)))
+                filename = f"{_filename(name)}_{_filename(sid)}_{c['month']}_{_filename(c['project'])}_待核對.xlsx"
+                month_shifts = [s for s in shifts if s.day.strftime("%Y-%m") == c["month"]]
+                files.append((filename, _workbook(students[sid], c, month_shifts)))
         except ValueError as error:
             issues.append(f"{name}：{error}")
     if issues:
@@ -267,4 +269,4 @@ def generate_forms(config, month, selected_ids, schedules):
     with ZipFile(buffer, "w", ZIP_DEFLATED) as bundle:
         for filename, data in files:
             bundle.writestr(filename, data)
-    return f"工讀出勤表_{month}_待核對.zip", buffer.getvalue()
+    return f"工讀出勤表_{month or '本學期'}_待核對.zip", buffer.getvalue()
