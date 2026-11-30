@@ -541,6 +541,24 @@ h3 {
   font-size:.89rem
 }
 
+.contract-heading { margin:28px 0 12px }
+.contract-list { display:grid; gap:12px }
+.contract-item {
+  display:flex;
+  justify-content:space-between;
+  align-items:flex-start;
+  gap:16px;
+  padding:16px;
+  border:1px solid var(--line);
+  border-radius:12px;
+}
+.contract-item p { margin:5px 0 0 }
+.contract-item .hint { margin-top:5px }
+.contract-item .danger { flex:none; color:#a52b2b }
+@media (max-width:600px) {
+  .contract-item { flex-direction:column }
+}
+
 .empty {
   padding:28px 12px;
   text-align:center;

@@ -23,6 +23,23 @@ function login(role,sid){
 }
 function folder(){return DriveApp.getFolderById(props().getProperty('FOLDER_ID'));}
 function catalog(){return JSON.parse(DriveApp.getFileById(props().getProperty('CONFIG_ID')).getBlob().getDataAsString());}
+function contractKey(c){
+  return c.contract_id||'legacy-'+Utilities.base64EncodeWebSafe(Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,[c.student_id,c.project,c.start,c.end].join('\0'),Utilities.Charset.UTF_8));
+}
+function contractList(cfg){
+  const names=Object.fromEntries(cfg.students.map(s=>[s.id,s.name])),grouped={};
+  for(const c of cfg.contracts){
+    const key=contractKey(c);
+    if(!grouped[key])grouped[key]={id:key,studentId:c.student_id,name:names[c.student_id]||'',
+      project:c.project,projectName:c.project_name||c.project,work:c.work||'',start:c.start,end:c.end,
+      months:[],hours:0,payTotal:0};
+    grouped[key].months.push(c.month);
+    grouped[key].hours+=c.hours;
+    grouped[key].payTotal+=c.pay_total;
+  }
+  return Object.values(grouped).sort((a,b)=>b.start.localeCompare(a.start)||b.studentId.localeCompare(a.studentId));
+}
 function readStudent(id){return JSON.parse(props().getProperty('s:'+id)||'{}');}
 function writeStudent(id,s){props().setProperty('s:'+id,JSON.stringify(s));}
 function cleanStudent(id){
@@ -81,7 +98,7 @@ function route(req){
     if(schedule)delete schedule.file;
     return Object.assign({},cfg.students.find(p=>p.id===id),{schedule});
   }
-  if(action==='home'||action.startsWith('home?month='))return auth.role==='ta'?{role:'ta',term,month,students:ids.filter(id=>contracts.some(c=>c.student_id===id)).map(person),months}:{role:'student',term,student:person(auth.sid)};
+  if(action==='home'||action.startsWith('home?month='))return auth.role==='ta'?{role:'ta',term,month,students:ids.filter(id=>contracts.some(c=>c.student_id===id)).map(person),months,contracts:contractList(cfg)}:{role:'student',term,student:person(auth.sid)};
   if(action.startsWith('original/')){
     const id=action.slice(9);check(ids.includes(id)&&(auth.role==='ta'||auth.sid===id),'沒有權限。',403);
     const s=cleanStudent(id);check(s.schedule && s.schedule.file,'沒有原始 PDF。',404);
@@ -108,12 +125,28 @@ function route(req){
     check(!rows.some(row=>cfg.contracts.some(c=>c.student_id===sid&&c.project===row.project&&c.month===row.month)),'此學生的相同計畫及月份已有合約。',409);
     const file=folder().createFile(Utilities.newBlob(Utilities.base64Decode(data.pdf),'application/pdf',sid+'-'+today()+'-合約.pdf'));
     try{
-      const next=Object.assign({},cfg,{students:cfg.students.concat(student?[]:[{id:sid,name:data.student}]),contracts:cfg.contracts.concat(rows)});
+      const contractId=Utilities.getUuid();
+      const saved=rows.map(c=>Object.assign({},c,{contract_id:contractId,source_file:file.getId()}));
+      const next=Object.assign({},cfg,{students:cfg.students.concat(student?[]:[{id:sid,name:data.student}]),contracts:cfg.contracts.concat(saved)});
       if(cfg.calendar_start)next.calendar_start=rows.reduce((a,c)=>a<c.start?a:c.start,cfg.calendar_start);
       if(cfg.calendar_end)next.calendar_end=rows.reduce((a,c)=>a>c.end?a:c.end,cfg.calendar_end);
       DriveApp.getFileById(props().getProperty('CONFIG_ID')).setContent(JSON.stringify(next));
     }catch(err){file.setTrashed(true);throw err;}
     return {ok:true,student:data.student,months:data.months};
+  }
+  if(action==='contracts/delete'){
+    const key=String(data.contractId||'');
+    check(key,'請選擇要刪除的合約。');
+    const removed=cfg.contracts.filter(c=>contractKey(c)===key);
+    check(removed.length,'找不到這份合約，請重新整理名單。',404);
+    const remaining=cfg.contracts.filter(c=>contractKey(c)!==key);
+    DriveApp.getFileById(props().getProperty('CONFIG_ID')).setContent(JSON.stringify(Object.assign({},cfg,{contracts:remaining})));
+    let fileCleanup=true;
+    for(const fileId of [...new Set(removed.map(c=>c.source_file).filter(Boolean))]){
+      if(remaining.some(c=>c.source_file===fileId))continue;
+      try{DriveApp.getFileById(fileId).setTrashed(true);}catch(err){fileCleanup=false;}
+    }
+    return {ok:true,fileCleanup};
   }
   const id=data.studentId;check(id==null||ids.includes(id),'學號不存在。');
   const selected=data.studentIds;

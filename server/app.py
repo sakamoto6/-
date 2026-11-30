@@ -101,6 +101,32 @@ def field(data, key):
     return val.strip() if isinstance(val, str) else ""
 
 
+def contract_key(contract):
+    if contract.get("contract_id"):
+        return contract["contract_id"]
+    source = "\0".join(contract[k] for k in ("student_id", "project", "start", "end"))
+    return "legacy-" + hashlib.sha256(source.encode()).hexdigest()
+
+
+def contract_list(config):
+    names = {student["id"]: student["name"] for student in config["students"]}
+    grouped = {}
+    for contract in config["contracts"]:
+        key = contract_key(contract)
+        if key not in grouped:
+            grouped[key] = {"id": key, "studentId": contract["student_id"],
+                            "name": names.get(contract["student_id"], ""),
+                            "project": contract["project"],
+                            "projectName": contract.get("project_name", contract["project"]),
+                            "work": contract.get("work", ""), "start": contract["start"],
+                            "end": contract["end"], "months": [], "hours": 0, "payTotal": 0}
+        item = grouped[key]
+        item["months"].append(contract["month"])
+        item["hours"] += contract["hours"]
+        item["payTotal"] += contract["pay_total"]
+    return sorted(grouped.values(), key=lambda item: (item["start"], item["studentId"]), reverse=True)
+
+
 def create_app(private=None, verify_google=None, clock=None):
     private = Path(private or os.environ.get("ATTENDANCE_DATA", ROOT / "private"))
     config_path = private / "config.json"
@@ -246,7 +272,8 @@ def create_app(private=None, verify_google=None, clock=None):
             abort(400, "請選擇有效的出勤月份。")
         active = {c["student_id"] for c in active_contracts(month)}
         return jsonify(role="ta", term=term, students=[row_view(sid) for sid in roster if sid in active],
-                       month=month, months=sorted({c["month"] for c in config["contracts"]}))
+                       month=month, months=sorted({c["month"] for c in config["contracts"]}),
+                       contracts=contract_list(config))
 
     @app.post("/api/contracts")
     @guard("ta")
@@ -275,6 +302,10 @@ def create_app(private=None, verify_google=None, clock=None):
         contract_dir.mkdir(exist_ok=True)
         contract_file = contract_dir / f"{sid}-{secrets.token_hex(12)}.pdf"
         contract_file.write_bytes(raw)
+        contract_id = secrets.token_hex(16)
+        for row in rows:
+            row["contract_id"] = contract_id
+            row["source_file"] = contract_file.name
         temp = config_path.with_suffix(".tmp")
         try:
             temp.write_text(json.dumps(new_config, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -284,6 +315,26 @@ def create_app(private=None, verify_google=None, clock=None):
             raise
         reload_config()
         return jsonify(ok=True, student=parsed["name"], months=parsed["months"])
+
+    @app.post("/api/contracts/delete")
+    @guard("ta")
+    def delete_contract():
+        key = field(payload(), "contractId")
+        if not key:
+            abort(400, "請選擇要刪除的合約。")
+        removed = [c for c in config["contracts"] if contract_key(c) == key]
+        if not removed:
+            abort(404, "找不到這份合約，請重新整理名單。")
+        remaining = [c for c in config["contracts"] if contract_key(c) != key]
+        next_config = {**config, "contracts": remaining}
+        temp = config_path.with_suffix(".tmp")
+        temp.write_text(json.dumps(next_config, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(temp, config_path)
+        reload_config()
+        for name in {c.get("source_file") for c in removed} - {None}:
+            if Path(name).name == name:
+                (private / "contracts" / name).unlink(missing_ok=True)
+        return jsonify(ok=True)
 
     @app.post("/api/schedule")
     @guard("student")
