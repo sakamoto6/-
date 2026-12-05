@@ -33,6 +33,18 @@ def semester(day):
     return (date(start_year, 9, 1), date(start_year + 1, 1, 31))
 
 
+def student_access_end(end):
+    end = date.fromisoformat(end)
+    month_index = end.year * 12 + end.month - 1 + 6
+    year, zero_month = divmod(month_index, 12)
+    month = zero_month + 1
+    return date(year, month, min(end.day, calendar.monthrange(year, month)[1]))
+
+
+def can_student_access(contract, today):
+    return date.fromisoformat(contract["start"]) <= today <= student_access_end(contract["end"])
+
+
 def db():
     if "db" not in g:
         g.db = sqlite3.connect(g.db_path, timeout=15)
@@ -236,9 +248,9 @@ def create_app(private=None, verify_google=None, clock=None):
         data = payload()
         attempt = login_attempt()
         sid = field(data, "studentId").upper()
-        if not any(c["student_id"] == sid and c["start"] <= g.today.isoformat() <= c["end"]
+        if not any(c["student_id"] == sid and can_student_access(c, g.today)
                    for c in config["contracts"]):
-            abort(403, "目前沒有有效聘期的合約，請確認學號。")
+            abort(403, "目前沒有可登入的合約，請確認學號或聯絡助教。")
         return signed_in("student", attempt, sid)
 
     @app.post("/api/logout")
@@ -264,8 +276,9 @@ def create_app(private=None, verify_google=None, clock=None):
     def home():
         term = [d.isoformat() for d in g.term] if g.term else None
         if g.session["role"] == "student":
-            if not any(c["student_id"] == g.session["sid"] for c in active_contracts()):
-                abort(403, "合約聘期已結束。")
+            if not any(c["student_id"] == g.session["sid"] and can_student_access(c, g.today)
+                       for c in config["contracts"]):
+                abort(403, "合約結束已超過六個月。")
             return jsonify(role="student", term=term, student=row_view(g.session["sid"]))
         month = request.args.get("month") or g.today.strftime("%Y-%m")
         if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
@@ -342,8 +355,9 @@ def create_app(private=None, verify_google=None, clock=None):
         if not g.term:
             abort(409, "八月為學期間空檔，九月一日起可儲存新學期課表。")
         sid = g.session["sid"]
-        if not any(c["student_id"] == sid for c in active_contracts()):
-            abort(403, "合約聘期已結束。")
+        if not any(c["student_id"] == sid and can_student_access(c, g.today)
+                   for c in config["contracts"]):
+            abort(403, "合約結束已超過六個月。")
         pdf = None
         if "file" in request.files:
             pdf = request.files["file"].read()
@@ -364,8 +378,9 @@ def create_app(private=None, verify_google=None, clock=None):
     def original(sid):
         if g.session["role"] == "student" and sid != g.session["sid"]:
             abort(403, "僅能下載自己的課表。")
-        if g.session["role"] == "student" and not any(c["student_id"] == sid for c in active_contracts()):
-            abort(403, "合約聘期已結束。")
+        if g.session["role"] == "student" and not any(
+                c["student_id"] == sid and can_student_access(c, g.today) for c in config["contracts"]):
+            abort(403, "合約結束已超過六個月。")
         row = db().execute("SELECT pdf FROM timetable WHERE sid=?", (sid,)).fetchone()
         if not row or not row[0]:
             abort(404, "沒有可下載的原始 PDF。")

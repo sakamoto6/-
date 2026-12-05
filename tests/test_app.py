@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from werkzeug.security import generate_password_hash
-from server.app import create_app
+from server.app import create_app, student_access_end
 
 
 class ContractAccessTests(unittest.TestCase):
@@ -39,9 +39,16 @@ class ContractAccessTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         student = {"Authorization": "Bearer " + result.json["token"]}
         self.assertEqual(self.client.get("/api/home", headers=student).json["student"]["id"], "D0101001")
-        self.today = date(2026, 12, 1)
+        self.today = date(2027, 5, 30)
+        self.assertEqual(self.client.get("/api/home", headers=student).status_code, 200)
+        self.assertEqual(self.client.post("/api/login/student", json={"studentId": "D0101001"}).status_code, 200)
+        self.today = date(2027, 5, 31)
         self.assertEqual(self.client.get("/api/home", headers=student).status_code, 403)
         self.assertEqual(self.client.post("/api/schedule", headers=student, json={"slots": []}).status_code, 403)
+        self.assertEqual(self.client.post("/api/login/student", json={"studentId": "D0101001"}).status_code, 403)
+
+    def test_six_month_access_clamps_short_month(self):
+        self.assertEqual(student_access_end("2026-08-31"), date(2027, 2, 28))
 
     def test_roster_follows_month_and_selection(self):
         self.assertEqual([s["id"] for s in self.client.get("/api/home", headers=self.ta).json["students"]], ["D0101001"])

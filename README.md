@@ -2,7 +2,7 @@
 
 ## GitHub Pages 與 Google Apps Script
 
-雲端版的入口沿用 GitHub Pages。Apps Script 以部署者身分管理私有 Drive 檔案、合約與課表。學生只需輸入目前有效合約對應的學號。Excel 排班與文字版課表、合約解析在瀏覽器透過 WebAssembly 執行。
+雲端版的入口沿用 GitHub Pages。Apps Script 以部署者身分管理私有 Drive 檔案、合約與課表。學生可在合約聘期內及結束後六個月內，以合約對應學號登入。Excel 排班與文字版課表、合約解析在瀏覽器透過 WebAssembly 執行。
 
 1. 以擁有後端的 Google 帳戶登入 clasp，開啟 Apps Script API，將 `apps-script/` 內的兩份程式與 manifest 上傳至私人獨立指令碼專案。
 2. 在本機執行 `python apps-script-export.py`，將 `private/apps-script-import.json` 上傳到部署者私人 Drive。在指令碼屬性設定 `IMPORT_FILE_ID` 和 `INITIAL_TA_PASSWORD`。從編輯器執行 `initializeAttendance` 並授權，完成後匯入檔移至垃圾桶，初始密碼屬性會被移除。不需要 Google OAuth Client。
@@ -19,7 +19,7 @@
 在本目錄用 PowerShell 執行 `./start.ps1`，開啟 [本機工作區](http://127.0.0.1:8080/)。本機的 `private/` 已備妥使用者提供的名冊、合約與校曆，助教登入資料依委託設定。私有設定與 SQLite 資料庫均排除在 Git 與 Docker 映像之外。
 
 1. 助教上傳合約 PDF，輸入對應學號與健保狀態。合約清單可查看所有合約的聘期、計畫、工時和金額，也可刪除整份合約；跨月合約刪除時會一併移除各月資料。
-2. 合約聘期內，學生輸入學號即可登入並管理課表。學號本身可被他人得知，這種登入方式無法證明使用者身分；若涉及敏感資料，應改用更強的驗證方式。
+2. 合約聘期內及結束後六個月內，學生輸入學號即可登入並管理課表。學號本身可被他人得知，這種登入方式無法證明使用者身分；若涉及敏感資料，應改用更強的驗證方式。
 3. 學生可匯入校務系統的單頁文字版 PDF（5 MB 以內），或在七天、十四節的表格點選有課時段。儲存會取代原課表；匯入原檔僅開放本人及助教下載。
 4. 月份選單可選一月至十二月；名單與整批出勤表依所選月份的有效合約篩選。單表下載 Excel，多表下載 ZIP。缺少課表或排不進合約時數時，畫面會列出原因。
 

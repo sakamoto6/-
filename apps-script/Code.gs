@@ -1,5 +1,11 @@
 const props = () => PropertiesService.getScriptProperties();
 const today = () => Utilities.formatDate(new Date(),'Asia/Taipei','yyyy-MM-dd');
+function loginEnd(end) {
+  const [year,month,day]=end.split('-').map(Number);
+  const last=new Date(Date.UTC(year,month+6,0)).getUTCDate();
+  return new Date(Date.UTC(year,month+5,Math.min(day,last))).toISOString().slice(0,10);
+}
+const canStudentAccess=(c,day)=>c.start<=day&&day<=loginEnd(c.end);
 const periods = Array.from({length:10},(_,i)=>[String(8+i).padStart(2,'0')+':10',String(9+i).padStart(2,'0')+':00']).concat([['18:30','19:20'],['19:25','20:15'],['20:25','21:15'],['21:20','22:10']]);
 function termOf(day) {
   const y=Number(day.slice(0,4)), m=Number(day.slice(5,7));
@@ -77,17 +83,16 @@ function route(req){
     cache.remove('ta-fail');return login('ta','');
   }
   const cfg=catalog(), ids=cfg.students.map(s=>s.id);
-  const validAt=(c,day)=>c.start<=day&&day<=c.end;
   const validMonth=(c,month)=>c.start.slice(0,7)<=month&&month<=c.end.slice(0,7);
   if(action==='login/student'){
     const id=String(data.studentId||'').trim().toUpperCase();
-    check(cfg.contracts.some(c=>c.student_id===id&&validAt(c,today())),'目前沒有有效聘期的合約，請確認學號。',403);
+    check(cfg.contracts.some(c=>c.student_id===id&&canStudentAccess(c,today())),'目前沒有可登入的合約，請確認學號或聯絡助教。',403);
     return login('student',id);
   }
   const key='session:'+hash(String(req.token||'')), auth=JSON.parse(sessions().get(key)||'null');
   check(auth,'請重新登入。',401);
   if(action==='logout'){sessions().remove(key);return {ok:true};}
-  if(auth.role==='student')check(cfg.contracts.some(c=>c.student_id===auth.sid&&validAt(c,today())),'合約聘期已結束。',403);
+  if(auth.role==='student')check(cfg.contracts.some(c=>c.student_id===auth.sid&&canStudentAccess(c,today())),'合約結束已超過六個月。',403);
   const requested=action.startsWith('home?month=')?decodeURIComponent(action.slice(11)):null;
   const month=(action==='forms'?data.month:null)||requested||today().slice(0,7);
   check(/^\d{4}-(0[1-9]|1[0-2])$/.test(month),'請選擇有效的出勤月份。');

@@ -31,6 +31,9 @@ const ctx = vm.createContext({
   },
 });
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Code.gs'), 'utf8'), ctx);
+assert.equal(vm.runInContext("loginEnd('2026-08-31')", ctx), '2027-02-28');
+assert.equal(vm.runInContext("canStudentAccess({start:'2026-11-01',end:'2026-11-30'},'2027-05-30')", ctx), true);
+assert.equal(vm.runInContext("canStudentAccess({start:'2026-11-01',end:'2026-11-30'},'2027-05-31')", ctx), false);
 const before = vm.runInContext('contractList(catalog())', ctx);
 assert.equal(before.length, 2);
 const uploaded = before.find(item => item.studentId === 'D0101001');

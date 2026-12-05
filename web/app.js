@@ -77,7 +77,7 @@ function switchRole(role) {
     panel.innerHTML = '<h2>助教登入</h2><p>查看學生課表與產生出勤表。</p><form id="loginForm"><label class="field">帳號<input name="username" autocomplete="username" required></label><label class="field">密碼<input type="password" name="password" autocomplete="current-password" required></label><button class="btn full">登入助教工作區</button></form>'+msgArea;
     $('#loginForm').onsubmit = e => { e.preventDefault(); const form=e.currentTarget; doOnce('login', $('button',form), () => submitLogin('ta',Object.fromEntries(new FormData(form)))); };
   } else {
-    panel.innerHTML = '<h2>學生登入</h2><p>輸入有效合約對應的學號，即可進入學生工作區。</p><form id="loginForm"><label class="field">學號<input name="studentId" required maxlength="30" autocomplete="off" autocapitalize="characters" placeholder="請輸入學號"></label><button class="btn full">進入學生工作區</button></form>'+msgArea;
+    panel.innerHTML = '<h2>學生登入</h2><p>輸入合約對應的學號；合約結束後六個月內仍可登入。</p><form id="loginForm"><label class="field">學號<input name="studentId" required maxlength="30" autocomplete="off" autocapitalize="characters" placeholder="請輸入學號"></label><button class="btn full">進入學生工作區</button></form>'+msgArea;
     $('#loginForm').onsubmit=e=>{e.preventDefault();const form=e.currentTarget;doOnce('login',$('button',form),()=>submitLogin('student',{studentId:form.studentId.value}));};
   }
 }
