@@ -88,7 +88,7 @@ def _add_three_months(first):
     return date(year, month, day)
 
 
-def _allocate(contracts, slots, holidays, calendar_bounds):
+def _allocate(contracts, slots, holidays, calendar_bounds, early=False):
     classes = _classes(slots)
     shifts = defaultdict(list)
     weekly_minutes = defaultdict(int)
@@ -127,7 +127,7 @@ def _allocate(contracts, slots, holidays, calendar_bounds):
                         length = min(limit, (stop - start) // HALF_HOUR * HALF_HOUR)
                         if length <= 0:
                             continue
-                        score = (-length, weekly_minutes[week], used, start, d)
+                        score = (d, -length, weekly_minutes[week], used, start) if early else (-length, weekly_minutes[week], used, start, d)
                         if best_score is None or score < best_score:
                             best_score = score
                             best = Shift(d, start, start + length, c["project"], rate)
@@ -224,7 +224,23 @@ def _workbook(student, c, shifts):
     return buffer.getvalue()
 
 
-def generate_forms(config, month, selected_ids, schedules):
+def recommend_shifts(config, student_id, slots):
+    contracts = [c for c in config["contracts"] if c["student_id"] == student_id]
+    if not contracts:
+        raise ValueError("找不到合約。")
+    holidays = {date.fromisoformat(d) for d in config["holidays"]}
+    bounds = tuple(date.fromisoformat(config[k]) for k in ("calendar_start", "calendar_end"))
+    shifts = _allocate(contracts, slots, holidays, bounds, early=True)
+    return [{"day": s.day.isoformat(), "start": s.start, "end": s.end,
+             "project": s.project, "rate": str(s.rate)} for s in shifts]
+
+
+def submitted_shifts(rows):
+    return [Shift(date.fromisoformat(row["day"]), int(row["start"]), int(row["end"]),
+                  row["project"], Decimal(str(row["rate"]))) for row in rows]
+
+
+def generate_forms(config, month, selected_ids, schedules, submissions=None):
     """A month is YYYY-MM. None for selected_ids selects all its contracted students.
 
     The caller supplies only confirmed timetables covering the requested month.
@@ -249,14 +265,19 @@ def generate_forms(config, month, selected_ids, schedules):
         if sid not in by_id or sid not in students:
             issues.append(f"{name}：本月沒有合約。")
             continue
-        if schedules.get(sid) is None:
+        if submissions is None and schedules.get(sid) is None:
             issues.append(f"{name}：缺少適用於該月的有效課表。")
             continue
         try:
-            semester_contracts = [c for c in config["contracts"] if c["student_id"] == sid]
-            shifts = _allocate(semester_contracts, schedules[sid], holidays, bounds)
+            if submissions is not None:
+                if sid not in submissions:
+                    raise ValueError("學生尚未提交本月出勤時段。")
+                shifts = submitted_shifts(submissions[sid])
+            else:
+                semester_contracts = [c for c in config["contracts"] if c["student_id"] == sid]
+                shifts = _allocate(semester_contracts, schedules[sid], holidays, bounds)
             for c in by_id[sid]:
-                filename = f"{_filename(name)}_{_filename(sid)}_{c['month']}_{_filename(c['project'])}_待核對.xlsx"
+                filename = f"{_filename(name)}_{_filename(sid)}_{c['month']}_{_filename(c['project'])}" + (".xlsx" if submissions is not None else "_待核對.xlsx")
                 month_shifts = [s for s in shifts if s.day.strftime("%Y-%m") == c["month"]]
                 files.append((filename, _workbook(students[sid], c, month_shifts)))
         except ValueError as error:
@@ -269,4 +290,4 @@ def generate_forms(config, month, selected_ids, schedules):
     with ZipFile(buffer, "w", ZIP_DEFLATED) as bundle:
         for filename, data in files:
             bundle.writestr(filename, data)
-    return f"工讀出勤表_{month or '本學期'}_待核對.zip", buffer.getvalue()
+    return f"工讀出勤表_{month or '本學期'}" + (".zip" if submissions is not None else "_待核對.zip"), buffer.getvalue()

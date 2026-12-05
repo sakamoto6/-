@@ -1,0 +1,17 @@
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+let cfg={students:[{id:'D0101001',name:'甲'}],contracts:[{student_id:'D0101001',month:'2026-12',start:'2026-12-01',end:'2026-12-31',project:'P1',project_name:'計畫',work:'工讀',hours:2,pay_type:'hourly',pay_total:400,pay_bands:[{hours:2,rate:200}],insurance_basis:'school'}],holidays:[],calendar_start:'2026-01-01',calendar_end:'2027-12-31'};
+const values={'s:D0101001':JSON.stringify({schedule:{starts:'2026-09-01',ends:'2027-01-31',slots:[],updated:'2026-12-01',file:null}})};
+const cache=new Map();const props={getProperty:k=>k==='CONFIG_ID'?'config':values[k],setProperty:(k,v)=>{values[k]=v}};
+const ctx=vm.createContext({PropertiesService:{getScriptProperties:()=>props},DriveApp:{getFileById:()=>({getBlob:()=>({getDataAsString:()=>JSON.stringify(cfg)})})},CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v)})},Utilities:{formatDate:()=> '2026-12-05',getUuid:()=>crypto.randomUUID(),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},computeDigest:(_a,s)=>[...crypto.createHash('sha256').update(s).digest()],base64EncodeWebSafe:b=>Buffer.from(b).toString('base64url')}});
+vm.runInContext(fs.readFileSync('apps-script/Code.gs','utf8'),ctx);
+const route=req=>vm.runInContext('route('+JSON.stringify(req)+')',ctx);
+const student=route({action:'login/student',data:{studentId:'D0101001'}}).token;
+const ta='ta-token';cache.set('session:'+vm.runInContext('hash('+JSON.stringify(ta)+')',ctx),JSON.stringify({role:'ta',sid:''}));
+const shifts=[{day:'2026-12-01',start:480,end:600,project:'P1',rate:'200'}];
+assert.equal(route({action:'recommendation',token:student,data:{month:'2026-12'}}).slots.length,0);
+assert.throws(()=>route({action:'forms',token:ta,data:{month:'2026-12',studentIds:['D0101001']}}),/尚未提交/);
+assert.equal(route({action:'submission',token:student,data:{month:'2026-12',shifts}}).ok,true);
+assert.equal(route({action:'home?month=2026-12',token:ta}).students[0].submitted,true);
+assert.equal(route({action:'forms',token:ta,data:{month:'2026-12',studentIds:['D0101001']}}).submissions.D0101001[0].day,'2026-12-01');
+assert.throws(()=>route({action:'submission',token:student,data:{month:'2026-12',shifts:[{...shifts[0],day:'2026-12-06'}]}}),/週末/);
+console.log('Apps Script submission and download gating: OK');

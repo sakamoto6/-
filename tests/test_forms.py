@@ -6,7 +6,7 @@ from io import BytesIO
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from server.forms import NS, PERIODS, _allocate, generate_forms
+from server.forms import NS, PERIODS, _allocate, generate_forms, recommend_shifts
 
 
 def contract(project="A", hours=28, **changes):
@@ -95,6 +95,18 @@ class AttendanceFormTests(unittest.TestCase):
         self.assertNotIn("S01", name)
         with self.assertRaisesRegex(ValueError, "第二位學生.*本月沒有合約"):
             generate_forms(self.config, "2026-10", ["S02"], schedules)
+
+    def test_student_recommendation_can_be_submitted_for_download(self):
+        rows = recommend_shifts(self.config, "S01", [])
+        self.assertEqual(sum(r["end"] - r["start"] for r in rows), 28 * 60)
+        self.assertEqual(rows[0]["day"], "2026-10-01")
+        name, data = generate_forms(self.config, "2026-10", ["S01"], {}, {"S01": rows})
+        self.assertTrue(name.endswith(".xlsx"))
+        self.assertNotIn("待核對", name)
+        with ZipFile(BytesIO(data)) as book:
+            self.assertIn("xl/worksheets/sheet1.xml", book.namelist())
+        with self.assertRaisesRegex(ValueError, "尚未提交"):
+            generate_forms(self.config, "2026-10", ["S01"], {}, {})
 
 
 if __name__ == "__main__":

@@ -49,6 +49,13 @@ async function contractPayload(form){
     return JSON.parse(py.runPython("import base64,json\nfrom contract_parser import parse_contract,monthly_rows\nb=bytes(pdf_input)\nc=parse_contract(b,contract_sid,insurance_basis)\njson.dumps(dict(student=c['name'],months=c['months'],rows=monthly_rows({k:v for k,v in c.items() if k not in ('name','months')}),pdf=base64.b64encode(b).decode()))"));
   }finally{py.runPython("globals().pop('pdf_input',None);globals().pop('b',None);None");}
 }
+async function recommendAttendance(payload){
+  if(payload.submission)return payload.submission;
+  if(!payload.slots)throw Error('請先儲存本學期課表。');
+  const {py}=await attendanceRuntime();
+  py.globals.set('request_data',JSON.stringify(payload));
+  return JSON.parse(py.runPython("import json\nfrom forms import recommend_shifts\nr=json.loads(request_data)\njson.dumps(recommend_shifts(r['config'],r['config']['students'][0]['id'],r['slots']))"));
+}
 async function gasApi(endpoint,action,data,session,sid){
   if(data instanceof FormData){
     if(action==='contracts')data=await contractPayload(data);
@@ -62,6 +69,6 @@ async function gasApi(endpoint,action,data,session,sid){
   if(action!=='forms')return v;
   const {py}=await attendanceRuntime();
   py.globals.set('request_data',JSON.stringify({...v,...data}));
-  const out=JSON.parse(py.runPython("import json,base64\nfrom forms import generate_forms\nr=json.loads(request_data)\nn,b=generate_forms(r['config'],r.get('month'),[r['studentId']] if r.get('studentId') else r.get('studentIds'),r['schedules'])\njson.dumps([n,base64.b64encode(b).decode()])"));
+  const out=JSON.parse(py.runPython("import json,base64\nfrom forms import generate_forms\nr=json.loads(request_data)\nn,b=generate_forms(r['config'],r.get('month'),[r['studentId']] if r.get('studentId') else r.get('studentIds'),{},r['submissions'])\njson.dumps([n,base64.b64encode(b).decode()])"));
   return new Response(Uint8Array.from(atob(out[1]),c=>c.charCodeAt(0)),{headers:{'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(out[0])}});
 }

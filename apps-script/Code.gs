@@ -48,6 +48,59 @@ function contractList(cfg){
 }
 function readStudent(id){return JSON.parse(props().getProperty('s:'+id)||'{}');}
 function writeStudent(id,s){props().setProperty('s:'+id,JSON.stringify(s));}
+function submissionKey(id,month){return 'attendance:'+id+':'+month;}
+function submissionFor(cfg,id,month){
+  const saved=JSON.parse(props().getProperty(submissionKey(id,month))||'null');
+  const keys=cfg.contracts.filter(c=>c.student_id===id&&c.month===month).map(contractKey).sort();
+  return saved&&JSON.stringify(saved.keys)===JSON.stringify(keys)?saved.shifts:null;
+}
+function validateSubmission(cfg,id,month,rows,slots){
+  check(Array.isArray(rows)&&rows.length>0&&rows.length<=100,'請確認出勤時段。');
+  const contracts=cfg.contracts.filter(c=>c.student_id===id&&c.month===month);
+  check(contracts.length&&slots,'請先儲存適用於本學期的課表。');
+  const holidays=new Set(cfg.holidays),classes=new Set(slots),totals={},weekly={},days={};
+  for(const c of contracts)totals[c.project]={};
+  const ordered=rows.map(r=>{
+    const day=String(r.day||''),start=Number(r.start),end=Number(r.end),project=String(r.project||''),rate=Number(r.rate);
+    check(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(day)&&!isNaN(Date.parse(day))&&new Date(day+'T00:00:00Z').toISOString().slice(0,10)===day,'出勤日期無效。');
+    const c=contracts.find(item=>item.project===project&&item.start<=day&&day<=item.end);
+    check(c&&day.slice(0,7)===month&&day>=cfg.calendar_start&&day<=cfg.calendar_end,'出勤日期不在合約或校曆範圍內。');
+    const weekday=new Date(day+'T00:00:00Z').getUTCDay();
+    check(weekday>=1&&weekday<=5&&!holidays.has(day),'出勤日期不能是週末或放假日。');
+    check(Number.isInteger(start)&&Number.isInteger(end)&&start>=480&&end<=1320&&end>start&&start%30===0&&end%30===0,'出勤時段須為 08:00 至 22:00 間的半小時區段。');
+    check(Number.isFinite(rate)&&rate>0,'時薪無效。');
+    const classPeriods=[[490,540],[550,600],[610,660],[670,720],[730,780],[790,840],[850,900],[910,960],[970,1020],[1030,1080],[1110,1160],[1165,1215],[1225,1275],[1280,1330]];
+    for(let p=0;p<classPeriods.length;p++)if(classes.has(weekday+'-'+(p+1))){
+      const [a,b]=classPeriods[p];check(end<=a||start>=b,'出勤時段與課表重疊。');
+    }
+    const key=String(rate);totals[project][key]=(totals[project][key]||0)+end-start;
+    return {day,start,end,project,rate:key};
+  }).sort((a,b)=>a.day.localeCompare(b.day)||a.start-b.start);
+  for(const c of contracts){
+    const bands=c.pay_type==='monthly'?[{hours:c.hours,rate:c.pay_total/c.hours}]:c.pay_bands;
+    const actual=totals[c.project];
+    check(bands.every(b=>actual[String(Number(b.rate))]===Number(b.hours)*60)&&Object.keys(actual).length===bands.length,'出勤時數或薪級與合約不符。');
+  }
+  for(const r of ordered){
+    const date=new Date(r.day+'T00:00:00Z'),weekday=date.getUTCDay();
+    date.setUTCDate(date.getUTCDate()-weekday+1);
+    const week=date.toISOString().slice(0,10),w=weekly[week]||(weekly[week]={minutes:0,dates:new Set()});
+    w.minutes+=r.end-r.start;w.dates.add(r.day);
+    const d=days[r.day]||(days[r.day]=[]);d.push(r);
+    check(d.reduce((sum,s)=>sum+s.end-s.start,0)<=480,'單日出勤超過八小時。');
+    const limited=contracts.some(c=>c.insurance_basis==='limited_student');
+    check(w.minutes<=(limited?690:2400),'每週出勤時數超過限制。');
+    const workdays=Array.from({length:5},(_,i)=>{const x=new Date(week+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+i);return x.toISOString().slice(0,10);}).filter(x=>!holidays.has(x)).length;
+    check(w.dates.size<=workdays-Number(limited),'每週出勤天數超過限制。');
+  }
+  for(const shifts of Object.values(days))for(let i=1;i<shifts.length;i++)check(shifts[i].start>=shifts[i-1].end+30,'同一天的出勤時段需相隔至少 30 分鐘。');
+  for(const c of contracts){
+    const groups={};
+    for(const r of ordered.filter(row=>row.project===c.project)){const key=r.day+':'+r.rate;groups[key]=(groups[key]||0)+1;}
+    check(Object.values(groups).reduce((sum,count)=>sum+Math.ceil(count/2),0)<=26,'出勤時段超過出勤表範本的 26 列。');
+  }
+  return ordered;
+}
 function cleanStudent(id){
   const s=readStudent(id);
   if(s.schedule && s.schedule.ends<today()){
@@ -94,7 +147,7 @@ function route(req){
   if(action==='logout'){sessions().remove(key);return {ok:true};}
   if(auth.role==='student')check(cfg.contracts.some(c=>c.student_id===auth.sid&&canStudentAccess(c,today())),'合約結束已超過六個月。',403);
   const requested=action.startsWith('home?month=')?decodeURIComponent(action.slice(11)):null;
-  const month=(action==='forms'?data.month:null)||requested||today().slice(0,7);
+  const month=(['forms','recommendation','submission'].includes(action)?data.month:null)||requested||today().slice(0,7);
   check(/^\d{4}-(0[1-9]|1[0-2])$/.test(month),'請選擇有效的出勤月份。');
   const months=[...new Set(cfg.contracts.map(c=>c.month))].sort();
   const contracts=cfg.contracts.filter(c=>validMonth(c,month));
@@ -103,7 +156,7 @@ function route(req){
     if(schedule)delete schedule.file;
     return Object.assign({},cfg.students.find(p=>p.id===id),{schedule});
   }
-  if(action==='home'||action.startsWith('home?month='))return auth.role==='ta'?{role:'ta',term,month,students:ids.filter(id=>contracts.some(c=>c.student_id===id)).map(person),months,contracts:contractList(cfg)}:{role:'student',term,student:person(auth.sid)};
+  if(action==='home'||action.startsWith('home?month='))return auth.role==='ta'?{role:'ta',term,month,students:ids.filter(id=>contracts.some(c=>c.student_id===id)).map(id=>Object.assign(person(id),{submitted:submissionFor(cfg,id,month)!==null})),months,contracts:contractList(cfg)}:{role:'student',term,student:person(auth.sid),months:[...new Set(cfg.contracts.filter(c=>c.student_id===auth.sid).map(c=>c.month))].sort()};
   if(action.startsWith('original/')){
     const id=action.slice(9);check(ids.includes(id)&&(auth.role==='ta'||auth.sid===id),'沒有權限。',403);
     const s=cleanStudent(id);check(s.schedule && s.schedule.file,'沒有原始 PDF。',404);
@@ -117,6 +170,24 @@ function route(req){
       file=folder().createFile(Utilities.newBlob(Utilities.base64Decode(data.pdf),'application/pdf',auth.sid+'.pdf')).getId();}
     s.schedule={starts:term[0],ends:term[1],slots:[...new Set(data.slots)],updated:today(),file};
     writeStudent(auth.sid,s);if(old)DriveApp.getFileById(old).setTrashed(true);return {ok:true};
+  }
+  if(action==='recommendation'){
+    check(auth.role==='student','沒有權限。',403);
+    const own=cfg.contracts.filter(c=>c.student_id===auth.sid&&c.month===month);
+    check(own.length,'這個月份沒有合約。');
+    const schedule=cleanStudent(auth.sid).schedule;
+    return {config:Object.assign({},cfg,{students:cfg.students.filter(s=>s.id===auth.sid),contracts:cfg.contracts.filter(c=>c.student_id===auth.sid)}),
+      slots:schedule?.slots||null,submission:submissionFor(cfg,auth.sid,month)};
+  }
+  if(action==='submission'){
+    check(auth.role==='student','沒有權限。',403);
+    const schedule=cleanStudent(auth.sid).schedule;
+    const rows=validateSubmission(cfg,auth.sid,month,data.shifts,schedule?.slots);
+    const keys=cfg.contracts.filter(c=>c.student_id===auth.sid&&c.month===month).map(contractKey).sort();
+    const saved=JSON.stringify({keys,shifts:rows});
+    check(saved.length<8000,'出勤時段資料過多，請合併時段後再提交。');
+    props().setProperty(submissionKey(auth.sid,month),saved);
+    return {ok:true};
   }
   check(auth.role==='ta','此功能僅限助教。',403);
   if(action==='contracts'){
@@ -160,8 +231,9 @@ function route(req){
   const targets=id?[id]:(selected?[...new Set(selected)]:eligible);
   if(action==='forms')check(targets.every(i=>eligible.includes(i)),'所選月份沒有這位學生的有效合約。');
   if(action==='forms'){
-    const schedules={};targets.forEach(i=>{const s=person(i).schedule;if(s)schedules[i]=s.slots;});
-    return {config:Object.assign({},cfg,{contracts:contracts.filter(c=>targets.includes(c.student_id))}),schedules};
+    const submissions={};targets.forEach(i=>{const s=submissionFor(cfg,i,month);if(s)submissions[i]=s;});
+    check(targets.every(i=>Object.hasOwn(submissions,i)),'勾選學生尚未提交所選月份的出勤表。');
+    return {config:Object.assign({},cfg,{contracts:contracts.filter(c=>targets.includes(c.student_id))}),submissions};
   }
   check(false,'找不到功能。',404);
 }
