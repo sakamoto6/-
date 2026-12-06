@@ -5,7 +5,7 @@ const apiOrigin = window.ATTENDANCE_API || '';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const days = Array.from('一二三四五六日');
 let token = sessionStorage.getItem('attendance-session') || '';
-let state, config, loginRole = 'student', month = '', noticeTimer;
+let state, config, loginRole = 'student', month = '', noticeTimer, lineResult = '';
 const pending = new Set();
 
 function notify(message) {
@@ -51,7 +51,7 @@ function doOnce(key, button, fn) {
   });
 }
 function signOutLocal() {
-  token = ''; state = null; month = '';
+  token = ''; state = null; month = ''; lineResult = '';
   sessionStorage.removeItem('attendance-session');
   if (modal.open) modal.close();
   login();
@@ -169,11 +169,13 @@ function editAttendance(selectedMonth,initial) {
 function taHome() {
   const cards=state.students.map((s,i)=>'<article class="person card"><div class="person-top"><div><label class="person-select"><input type="checkbox" class="student-check" value="'+esc(s.id)+'" aria-label="勾選 '+esc(s.name)+'"><span><strong>'+esc(s.name)+'</strong><br><span class="person-id">'+esc(s.id)+'</span></span></label></div><span class="pill">'+(s.submitted?'已提交出勤表':'尚未提交出勤表')+'</span></div><div class="actions" data-index="'+i+'"><button class="link-btn" data-act="view">查看課表</button><button class="link-btn" data-act="form">下載出勤表</button></div></article>').join('');
   const contractCards=(state.contracts||[]).map((c,i)=>'<article class="contract-item"><div><strong>'+esc(c.name)+' <span class="person-id">'+esc(c.studentId)+'</span></strong><p>'+esc(c.projectName)+' <span class="person-id">'+esc(c.project)+'</span></p><p class="hint">聘期 '+esc(c.start)+' 至 '+esc(c.end)+' · '+esc([...new Set(c.months)].join('、'))+'</p><p class="hint">工時 '+esc(c.hours)+' 小時 · 合約金額 NT$'+esc(Number(c.payTotal).toLocaleString('zh-TW'))+'</p>'+(c.work?'<p class="hint">工作內容：'+esc(c.work)+'</p>':'')+'</div><button class="link-btn danger" type="button" data-contract-index="'+i+'">刪除合約</button></article>').join('');
+  const signatureCards=(state.signatures||[]).map(r=>'<label class="signature-item"><input class="signature-check" type="checkbox" value="'+esc(r.id)+'" aria-label="勾選 '+esc(r.name)+' '+esc(r.projectName)+' 簽署紀錄"><span><strong>'+esc(r.name)+'</strong> <span class="person-id">'+esc(r.studentId)+'</span><br><small>'+esc(r.projectName)+' · '+esc(r.month)+'</small><br><small>簽署狀態：'+esc(r.signatureStatus)+' · 簽名時間：'+esc(r.signedAt?new Date(r.signedAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'—')+'</small><br><small>最後通知：'+esc(r.lastNotifiedAt?new Date(r.lastNotifiedAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'—')+' · 通知次數：'+esc(r.notificationCount)+'</small></span></label>').join('');
+  const signaturePanel='<section class="card"><h2>簽署管理</h2><p class="hint">簽署紀錄依目前選擇的月份、合約及學生分開保存；LINE 通知會送到設定的群組。</p><div class="signature-list">'+(signatureCards||'<p class="empty">此月份沒有合約簽署紀錄。</p>')+'</div><div class="actions"><button class="link-btn" id="selectPending" type="button">全選待簽名學生</button><label class="align-select">批次狀態<select id="signatureStatus"><option>尚未列印</option><option>待簽名</option><option>已簽名</option></select></label><button class="btn" id="updateSignatures" disabled>修改勾選狀態</button><button class="btn" id="lineNotify" disabled>LINE 通知</button></div><p id="signatureCount" class="hint">已勾選 0 筆簽署紀錄</p><p id="lineResult" class="hint" role="status">'+esc(lineResult)+'</p></section>';
   const currentYear=Number(new Intl.DateTimeFormat('en-US',{year:'numeric',timeZone:'Asia/Taipei'}).format(new Date()));
   const years=[...new Set([currentYear,Number(month.slice(0,4)),...state.months.map(m=>Number(m.slice(0,4)))])].filter(y=>Number.isInteger(y)&&y>=1900&&y<=9999).sort((a,b)=>a-b);
   const monthOptions=years.flatMap(y=>Array.from({length:12},(_,i)=>'<option value="'+y+'-'+String(i+1).padStart(2,'0')+'">'+y+' 年 '+(i+1)+' 月</option>')).join('');
-  app.innerHTML='<div class="dashboard">'+pageHead('助教','工讀出勤管理')+'<section class="card"><div class="card-header"><h2>出勤表</h2><label class="align-select">出勤月份<select id="month">'+monthOptions+'</select></label></div><label class="person-select"><input type="checkbox" id="selectAll">全選學生</label><p id="selectionCount" class="hint">已勾選 0 人</p><div class="actions"><button class="btn" id="allForms" disabled>下載勾選學生出勤表</button></div><p class="hint">下載學生確認並提交的出勤表。</p>'+msgArea+'</section><h2 class="roster-heading">學生名單 <span class="pill">'+state.students.length+' 人</span></h2><div class="roster">'+(cards||'<p class="empty">此月份沒有有效合約的學生。</p>')+'</div><section class="card"><h2>合約管理</h2><p class="hint">上傳校方文字版 PDF 合約。合約內無學號欄位，請輸入對應學號；姓名、聘期、計畫與薪資會由 PDF 擷取。</p><form id="contractForm"><label class="field">學號<input name="studentId" required maxlength="8" pattern="[A-Za-z][0-9]{7}" autocapitalize="characters"></label><label class="field">健保狀態<select name="insuranceBasis" required><option value="school">依校方合約</option><option value="outside_employer">校外雇主投保</option><option value="limited_student">學生兼任限制</option></select></label><label class="field">合約 PDF<input type="file" name="file" accept=".pdf,application/pdf" required></label><button class="btn">上傳合約</button></form><h3 class="contract-heading">合約清單 <span class="pill">'+(state.contracts||[]).length+' 份</span></h3><div class="contract-list">'+(contractCards||'<p class="empty">尚無合約。</p>')+'</div></section></div>';
-  $('#month').value=month;$('#month').onchange=e=>{month=e.target.value;doOnce('month',e.target,refresh);};
+  app.innerHTML='<div class="dashboard">'+pageHead('助教','工讀出勤管理')+'<section class="card"><div class="card-header"><h2>出勤表</h2><label class="align-select">出勤月份<select id="month">'+monthOptions+'</select></label></div><label class="person-select"><input type="checkbox" id="selectAll">全選學生</label><p id="selectionCount" class="hint">已勾選 0 人</p><div class="actions"><button class="btn" id="allForms" disabled>下載勾選學生出勤表</button></div><p class="hint">下載學生確認並提交的出勤表。</p>'+msgArea+'</section><h2 class="roster-heading">學生名單 <span class="pill">'+state.students.length+' 人</span></h2><div class="roster">'+(cards||'<p class="empty">此月份沒有有效合約的學生。</p>')+'</div>'+signaturePanel+'<section class="card"><h2>合約管理</h2><p class="hint">上傳校方文字版 PDF 合約。合約內無學號欄位，請輸入對應學號；姓名、聘期、計畫與薪資會由 PDF 擷取。</p><form id="contractForm"><label class="field">學號<input name="studentId" required maxlength="8" pattern="[A-Za-z][0-9]{7}" autocapitalize="characters"></label><label class="field">健保狀態<select name="insuranceBasis" required><option value="school">依校方合約</option><option value="outside_employer">校外雇主投保</option><option value="limited_student">學生兼任限制</option></select></label><label class="field">合約 PDF<input type="file" name="file" accept=".pdf,application/pdf" required></label><button class="btn">上傳合約</button></form><h3 class="contract-heading">合約清單 <span class="pill">'+(state.contracts||[]).length+' 份</span></h3><div class="contract-list">'+(contractCards||'<p class="empty">尚無合約。</p>')+'</div></section></div>';
+  $('#month').value=month;$('#month').onchange=e=>{month=e.target.value;lineResult='';doOnce('month',e.target,refresh);};
   $('#contractForm').onsubmit=e=>{e.preventDefault();const form=e.currentTarget;doOnce('contract',$('button',form),async()=>{const data=new FormData(form);const r=await api('contracts',data);await refresh();notify(r.student+'的合約已新增');});};
   $('.contract-list').onclick=e=>{const button=e.target.closest('[data-contract-index]');if(button) removeContract(state.contracts[Number(button.dataset.contractIndex)]);};
   const updateSelection=()=>{const total=state.students.length,count=selectedStudents().length;$('#selectionCount').textContent='已勾選 '+count+' 人';$('#allForms').disabled=!count;$('#selectAll').checked=total>0&&count===total;$('#selectAll').indeterminate=count>0&&count<total;};
@@ -185,6 +187,18 @@ function taHome() {
     const s=state.students[Number(b.parentElement.dataset.index)];
     if (b.dataset.act==='view') detail(s);
     if (b.dataset.act==='form') forms(s,b);
+  };
+  const checkedSignatures=()=>[...document.querySelectorAll('.signature-check:checked')].map(b=>b.value);
+  const updateSignatureSelection=()=>{const count=checkedSignatures().length;$('#signatureCount').textContent='已勾選 '+count+' 筆簽署紀錄';$('#updateSignatures').disabled=!count;$('#lineNotify').disabled=!count;};
+  document.querySelectorAll('.signature-check').forEach(b=>b.onchange=updateSignatureSelection);
+  $('#selectPending').onclick=()=>{const pending=new Set((state.signatures||[]).filter(r=>r.signatureStatus==='待簽名').map(r=>r.id));document.querySelectorAll('.signature-check').forEach(b=>b.checked=pending.has(b.value));updateSignatureSelection();};
+  $('#updateSignatures').onclick=e=>doOnce('signature-status',e.currentTarget,async()=>{const result=await api('signature/status',{month,signatureIds:checkedSignatures(),status:$('#signatureStatus').value});await refresh();notify('已更新 '+result.updated+' 筆簽署狀態');});
+  $('#lineNotify').onclick=()=>{
+    const selected=new Set(checkedSignatures()),rows=(state.signatures||[]).filter(r=>selected.has(r.id));
+    if(rows.some(r=>r.signatureStatus!=='待簽名')){$('#pageError').textContent='LINE 通知僅適用待簽名紀錄。';return;}
+    const message='【出勤表簽名提醒】\n'+month+' 出勤表請以下同學前來簽名：\n'+rows.map(r=>'・'+r.name+'（'+r.projectName+'）').join('\n')+'\n請與助教確認簽名時間。';
+    dialog('LINE 通知預覽','<p class="hint">將發送至設定的 LINE 群組。請確認或編輯內容後再送出。</p><label class="field">通知內容<textarea id="lineMessage" rows="9" maxlength="5000">'+esc(message)+'</textarea></label><div class="modal-foot"><button class="btn" id="sendLine">發送 LINE 通知</button></div>');
+    $('#sendLine').onclick=e=>doOnce('line-notify',e.currentTarget,async()=>{const result=await api('signature/notify',{month,signatureIds:rows.map(r=>r.id),message:$('#lineMessage').value});lineResult=result.result+(result.httpStatus?'（HTTP '+result.httpStatus+'）':'')+(result.sent?' 已記錄 '+result.count+' 筆通知。':'');modal.close();if(result.sent)await refresh();else $('#lineResult').textContent=lineResult;notify(lineResult);});
   };
 }
 function removeContract(c) {

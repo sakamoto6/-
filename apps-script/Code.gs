@@ -46,6 +46,24 @@ function contractList(cfg){
   }
   return Object.values(grouped).sort((a,b)=>b.start.localeCompare(a.start)||b.studentId.localeCompare(a.studentId));
 }
+const signatureStatuses=['尚未列印','待簽名','已簽名'];
+function signatureId(c){return hash([c.student_id,c.month,contractKey(c)].join('\0'));}
+function signatureRecord(c){
+  const saved=JSON.parse(props().getProperty('signature:'+signatureId(c))||'null')||{};
+  return {id:signatureId(c),studentId:c.student_id,month:c.month,contractId:contractKey(c),
+    project:c.project,projectName:c.project_name||c.project,
+    signatureStatus:signatureStatuses.includes(saved.signatureStatus)?saved.signatureStatus:'尚未列印',
+    signedAt:saved.signedAt||null,lastNotifiedAt:saved.lastNotifiedAt||null,
+    notificationCount:Number(saved.notificationCount)||0};
+}
+function signatureRows(cfg,month){
+  const names=Object.fromEntries(cfg.students.map(s=>[s.id,s.name]));
+  return cfg.contracts.filter(c=>c.month===month).map(c=>Object.assign(signatureRecord(c),{name:names[c.student_id]||c.student_id}));
+}
+function saveSignature(row){
+  props().setProperty('signature:'+row.id,JSON.stringify({signatureStatus:row.signatureStatus,
+    signedAt:row.signedAt,lastNotifiedAt:row.lastNotifiedAt,notificationCount:row.notificationCount}));
+}
 function readStudent(id){return JSON.parse(props().getProperty('s:'+id)||'{}');}
 function writeStudent(id,s){props().setProperty('s:'+id,JSON.stringify(s));}
 function submissionKey(id,month){return 'attendance:'+id+':'+month;}
@@ -147,7 +165,7 @@ function route(req){
   if(action==='logout'){sessions().remove(key);return {ok:true};}
   if(auth.role==='student')check(cfg.contracts.some(c=>c.student_id===auth.sid&&canStudentAccess(c,today())),'合約結束已超過六個月。',403);
   const requested=action.startsWith('home?month=')?decodeURIComponent(action.slice(11)):null;
-  const month=(['forms','recommendation','submission'].includes(action)?data.month:null)||requested||today().slice(0,7);
+  const month=(['forms','recommendation','submission','signature/status','signature/notify'].includes(action)?data.month:null)||requested||today().slice(0,7);
   check(/^\d{4}-(0[1-9]|1[0-2])$/.test(month),'請選擇有效的出勤月份。');
   const months=[...new Set(cfg.contracts.map(c=>c.month))].sort();
   const contracts=cfg.contracts.filter(c=>validMonth(c,month));
@@ -156,7 +174,7 @@ function route(req){
     if(schedule)delete schedule.file;
     return Object.assign({},cfg.students.find(p=>p.id===id),{schedule});
   }
-  if(action==='home'||action.startsWith('home?month='))return auth.role==='ta'?{role:'ta',term,month,students:ids.filter(id=>contracts.some(c=>c.student_id===id)).map(id=>Object.assign(person(id),{submitted:submissionFor(cfg,id,month)!==null})),months,contracts:contractList(cfg)}:{role:'student',term,student:person(auth.sid),months:[...new Set(cfg.contracts.filter(c=>c.student_id===auth.sid).map(c=>c.month))].sort()};
+  if(action==='home'||action.startsWith('home?month='))return auth.role==='ta'?{role:'ta',term,month,students:ids.filter(id=>contracts.some(c=>c.student_id===id)).map(id=>Object.assign(person(id),{submitted:submissionFor(cfg,id,month)!==null})),months,contracts:contractList(cfg),signatures:signatureRows(cfg,month)}:{role:'student',term,student:person(auth.sid),months:[...new Set(cfg.contracts.filter(c=>c.student_id===auth.sid).map(c=>c.month))].sort()};
   if(action.startsWith('original/')){
     const id=action.slice(9);check(ids.includes(id)&&(auth.role==='ta'||auth.sid===id),'沒有權限。',403);
     const s=cleanStudent(id);check(s.schedule && s.schedule.file,'沒有原始 PDF。',404);
@@ -190,6 +208,34 @@ function route(req){
     return {ok:true};
   }
   check(auth.role==='ta','此功能僅限助教。',403);
+  if(action==='signature/status'||action==='signature/notify'){
+    const rows=signatureRows(cfg,month),selected=data.signatureIds;
+    check(Array.isArray(selected)&&selected.length>0&&selected.length<=rows.length&&
+      selected.every(id=>typeof id==='string'&&rows.some(row=>row.id===id)),'請勾選此月份的簽署紀錄。');
+    const chosen=rows.filter(row=>selected.includes(row.id));
+    if(action==='signature/status'){
+      check(signatureStatuses.includes(data.status),'請選擇有效的簽署狀態。');
+      const at=new Date().toISOString();
+      chosen.forEach(row=>{row.signedAt=data.status==='已簽名'?(row.signedAt||at):null;row.signatureStatus=data.status;saveSignature(row);});
+      return {updated:chosen.length,status:data.status};
+    }
+    check(chosen.every(row=>row.signatureStatus==='待簽名'),'僅能通知待簽名的學生。');
+    const message=String(data.message||'').trim();
+    check(message.length>0&&message.length<=5000,'通知內容須為 1 至 5000 字。');
+    const token=props().getProperty('LINE_CHANNEL_ACCESS_TOKEN'),group=props().getProperty('LINE_GROUP_ID');
+    check(token&&group,'尚未設定 LINE_CHANNEL_ACCESS_TOKEN 或 LINE_GROUP_ID，請至 Apps Script 指令碼屬性設定。',409);
+    let response;
+    try{response=UrlFetchApp.fetch('https://api.line.me/v2/bot/message/push',{
+      method:'post',contentType:'application/json',
+      headers:{Authorization:'Bearer '+token},
+      payload:JSON.stringify({to:group,messages:[{type:'text',text:message}]}),muteHttpExceptions:true
+    });}catch(err){return {sent:false,count:0,result:'LINE 連線或授權失敗，未記錄通知。'};}
+    const code=response.getResponseCode();
+    if(code<200||code>=300)return {sent:false,count:0,httpStatus:code,result:'LINE API 拒絕通知，未記錄通知。'};
+    const at=new Date().toISOString();
+    chosen.forEach(row=>{row.lastNotifiedAt=at;row.notificationCount+=1;saveSignature(row);});
+    return {sent:true,count:chosen.length,httpStatus:code,result:'LINE API 已接受群組通知。'};
+  }
   if(action==='contracts'){
     const rows=data.rows;
     check(Array.isArray(rows)&&rows.length>0&&rows.length<=24&&typeof data.student==='string'&&data.student.length>=2&&data.student.length<=40,'合約資料不完整。');
