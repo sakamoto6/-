@@ -5,7 +5,7 @@ const apiOrigin = window.ATTENDANCE_API || '';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const days = Array.from('一二三四五六日');
 let token = sessionStorage.getItem('attendance-session') || '';
-let state, config, loginRole = 'student', month = '', noticeTimer, lineResult = '';
+let state, config, loginRole = 'student', month = '', noticeTimer, lineResult = '', studentPage = 0;
 const pending = new Set();
 
 function notify(message) {
@@ -51,7 +51,7 @@ function doOnce(key, button, fn) {
   });
 }
 function signOutLocal() {
-  token = ''; state = null; month = ''; lineResult = '';
+  token = ''; state = null; month = ''; lineResult = ''; studentPage = 0;
   sessionStorage.removeItem('attendance-session');
   if (modal.open) modal.close();
   login();
@@ -128,10 +128,24 @@ function pageHead(role,title) {
 }
 function studentHome() {
   const person=state.student,s=person.schedule;
-  app.innerHTML='<div class="dashboard">'+pageHead('學生','我的課表')+'<section class="card"><div class="card-header"><div><h2>'+esc(person.name)+' <span class="person-id">'+esc(person.id)+'</span></h2></div><span class="pill">'+(s?'已儲存':'尚未填寫')+'</span></div>'+
+  const schedulePage='<section class="book-page" id="schedulePage"'+(studentPage===0?'':' hidden')+'><div class="book-page-heading"><span>01 / 課表</span><h2>我的課表</h2></div><section class="card"><div class="card-header"><div><h2>'+esc(person.name)+' <span class="person-id">'+esc(person.id)+'</span></h2></div><span class="pill">'+(s?'已儲存':'尚未填寫')+'</span></div>'+
     (state.term?'<p>匯入學校的 PDF 課表，或點選每週有課的節次。重新儲存會取代本學期原有課表。</p><div class="actions work-actions"><button class="btn" id="import">匯入課表</button><button class="link-btn" id="manual">填寫課表</button>'+(s?.original?'<button class="link-btn" id="original">下載原始 PDF</button>':'')+'</div><input type="file" id="file" accept=".pdf,application/pdf" hidden><p class="hint">支援單頁文字版 PDF，檔案大小上限 5 MB。</p>':'<p>九月一日起開放新學期課表。</p>')+msgArea+'</section>'+
-    (s?'<section class="card"><div class="card-header"><h2>每週課表</h2>'+legend+'</div>'+grid(s.slots)+'<p class="hint">最近儲存 '+esc(s.updated)+' · 保存至 '+esc(s.ends)+'</p></section>':'')+
-    (state.months?.length?'<section class="card"><div class="card-header"><h2>我的出勤表</h2><label class="align-select">出勤月份<select id="studentMonth">'+state.months.map(m=>'<option value="'+esc(m)+'">'+esc(m.slice(0,4))+' 年 '+Number(m.slice(5))+' 月</option>').join('')+'</select></label></div><p class="hint">推薦時段會盡量安排在月初。請確認日期與時間，必要時手動修改，再提交給助教下載。</p><div class="actions"><button class="btn" id="recommend">推薦出勤表</button></div></section>':'')+'</div>';
+    (s?'<section class="card"><div class="card-header"><h2>每週課表</h2>'+legend+'</div>'+grid(s.slots)+'<p class="hint">最近儲存 '+esc(s.updated)+' · 保存至 '+esc(s.ends)+'</p></section>':'')+'</section>';
+  const attendancePage='<section class="book-page" id="attendancePage"'+(studentPage===1?'':' hidden')+'><div class="book-page-heading"><span>02 / 出勤表</span><h2>我的出勤表</h2></div>'+
+    (state.months?.length?'<section class="card"><div class="card-header"><label class="align-select">出勤月份<select id="studentMonth">'+state.months.map(m=>'<option value="'+esc(m)+'">'+esc(m.slice(0,4))+' 年 '+Number(m.slice(5))+' 月</option>').join('')+'</select></label></div><p class="hint">推薦時段會盡量安排在月初。請確認日期與時間，必要時手動修改，再提交給助教下載。</p><div class="actions"><button class="btn" id="recommend">推薦出勤表</button></div></section>':'<p class="empty">目前沒有可填寫的出勤月份。</p>')+'</section>';
+  app.innerHTML='<div class="dashboard student-dashboard">'+pageHead('學生',studentPage===0?'我的課表':'我的出勤表')+'<nav class="book-nav" aria-label="學生頁面"><button type="button" id="pageSchedule" aria-current="'+(studentPage===0?'page':'false')+'">我的課表</button><button type="button" id="pageAttendance" aria-current="'+(studentPage===1?'page':'false')+'">我的出勤表</button></nav><div class="student-book"><div class="book-binding" aria-hidden="true"></div><div class="book-paper">'+schedulePage+attendancePage+'</div></div><div class="book-footer"><button class="link-btn" type="button" id="pagePrevious"'+(studentPage===0?' disabled':'')+'>← 上一頁</button><span id="bookPageNumber">'+(studentPage+1)+' / 2</span><button class="link-btn" type="button" id="pageNext"'+(studentPage===1?' disabled':'')+'>下一頁 →</button></div></div>';
+  let turning=false;
+  const switchPage=next=>{
+    if(next===studentPage||turning)return;
+    const paper=$('.book-paper'),direction=next>studentPage?'forward':'backward';
+    const show=()=>{studentPage=next;$('#schedulePage').hidden=next!==0;$('#attendancePage').hidden=next!==1;$('#pageSchedule').setAttribute('aria-current',next===0?'page':'false');$('#pageAttendance').setAttribute('aria-current',next===1?'page':'false');$('#pagePrevious').disabled=next===0;$('#pageNext').disabled=next===1;$('#bookPageNumber').textContent=(next+1)+' / 2';$('.student-dashboard h1').textContent=next===0?'我的課表':'我的出勤表';paper.scrollIntoView({block:'start',behavior:'smooth'});};
+    if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){show();return;}
+    turning=true;
+    paper.classList.add('book-turn-out-'+direction);
+    setTimeout(()=>{show();paper.classList.remove('book-turn-out-'+direction);paper.classList.add('book-turn-in-'+direction);setTimeout(()=>{paper.classList.remove('book-turn-in-'+direction);turning=false;},260);},210);
+  };
+  $('#pageSchedule').onclick=()=>switchPage(0);$('#pageAttendance').onclick=()=>switchPage(1);
+  $('#pagePrevious').onclick=()=>switchPage(0);$('#pageNext').onclick=()=>switchPage(1);
   if ($('#studentMonth')) {const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{year:'numeric',month:'2-digit',timeZone:'Asia/Taipei'}).formatToParts(new Date()).map(p=>[p.type,p.value]));const current=parts.year+'-'+parts.month;$('#studentMonth').value=state.months.includes(current)?current:state.months.at(-1);$('#recommend').onclick=e=>doOnce('recommend',e.currentTarget,async()=>{const selected=$('#studentMonth').value;const payload=await api('recommendation',{month:selected});editAttendance(selected,await recommendAttendance(payload));});}
   if (!state.term) return;
   $('#import').onclick=()=>$('#file').click();
