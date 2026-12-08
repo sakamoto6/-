@@ -67,11 +67,13 @@ function saveSignature(row){
 function readStudent(id){return JSON.parse(props().getProperty('s:'+id)||'{}');}
 function writeStudent(id,s){props().setProperty('s:'+id,JSON.stringify(s));}
 function submissionKey(id,month){return 'attendance:'+id+':'+month;}
-function submissionFor(cfg,id,month){
+function submissionRecord(cfg,id,month){
   const saved=JSON.parse(props().getProperty(submissionKey(id,month))||'null');
   const keys=cfg.contracts.filter(c=>c.student_id===id&&c.month===month).map(contractKey).sort();
-  return saved&&JSON.stringify(saved.keys)===JSON.stringify(keys)?saved.shifts:null;
+  return saved&&keys.length&&JSON.stringify(saved.keys)===JSON.stringify(keys)?saved:null;
 }
+function submissionFor(cfg,id,month){const saved=submissionRecord(cfg,id,month);return saved&&saved.status!=='returned'?saved.shifts:null;}
+function submissionStatus(cfg,id,month){const saved=submissionRecord(cfg,id,month);return saved?{status:saved.status||'submitted',returnReason:saved.returnReason||null}: {status:'none',returnReason:null};}
 function validateSubmission(cfg,id,month,rows,slots){
   check(Array.isArray(rows)&&rows.length>0&&rows.length<=100,'請確認出勤時段。');
   const contracts=cfg.contracts.filter(c=>c.student_id===id&&c.month===month);
@@ -165,7 +167,7 @@ function route(req){
   if(action==='logout'){sessions().remove(key);return {ok:true};}
   if(auth.role==='student')check(cfg.contracts.some(c=>c.student_id===auth.sid&&canStudentAccess(c,today())),'合約結束已超過六個月。',403);
   const requested=action.startsWith('home?month=')?decodeURIComponent(action.slice(11)):null;
-  const month=(['forms','recommendation','submission','signature/status','signature/notify'].includes(action)?data.month:null)||requested||today().slice(0,7);
+  const month=(['forms','recommendation','submission','attendance/return','signature/status','signature/notify'].includes(action)?data.month:null)||requested||today().slice(0,7);
   check(/^\d{4}-(0[1-9]|1[0-2])$/.test(month),'請選擇有效的出勤月份。');
   const months=[...new Set(cfg.contracts.map(c=>c.month))].sort();
   const contracts=cfg.contracts.filter(c=>validMonth(c,month));
@@ -174,7 +176,7 @@ function route(req){
     if(schedule)delete schedule.file;
     return Object.assign({},cfg.students.find(p=>p.id===id),{schedule});
   }
-  if(action==='home'||action.startsWith('home?month='))return auth.role==='ta'?{role:'ta',term,month,students:ids.filter(id=>contracts.some(c=>c.student_id===id)).map(id=>Object.assign(person(id),{submitted:submissionFor(cfg,id,month)!==null})),months,contracts:contractList(cfg),signatures:signatureRows(cfg,month)}:{role:'student',term,student:person(auth.sid),months:[...new Set(cfg.contracts.filter(c=>c.student_id===auth.sid).map(c=>c.month))].sort()};
+  if(action==='home'||action.startsWith('home?month='))return auth.role==='ta'?{role:'ta',term,month,students:ids.filter(id=>contracts.some(c=>c.student_id===id)).map(id=>Object.assign(person(id),{attendance:submissionStatus(cfg,id,month)})),months,contracts:contractList(cfg),signatures:signatureRows(cfg,month)}:{role:'student',term,student:person(auth.sid),months:[...new Set(cfg.contracts.filter(c=>c.student_id===auth.sid).map(c=>c.month))].sort(),attendance:Object.fromEntries([...new Set(cfg.contracts.filter(c=>c.student_id===auth.sid).map(c=>c.month))].map(m=>[m,submissionStatus(cfg,auth.sid,m)]))};
   if(action.startsWith('original/')){
     const id=action.slice(9);check(ids.includes(id)&&(auth.role==='ta'||auth.sid===id),'沒有權限。',403);
     const s=cleanStudent(id);check(s.schedule && s.schedule.file,'沒有原始 PDF。',404);
@@ -195,19 +197,30 @@ function route(req){
     check(own.length,'這個月份沒有合約。');
     const schedule=cleanStudent(auth.sid).schedule;
     return {config:Object.assign({},cfg,{students:cfg.students.filter(s=>s.id===auth.sid),contracts:cfg.contracts.filter(c=>c.student_id===auth.sid)}),
-      slots:schedule?.slots||null,submission:submissionFor(cfg,auth.sid,month)};
+      slots:schedule?.slots||null,submission:submissionRecord(cfg,auth.sid,month)?.shifts||null};
   }
   if(action==='submission'){
     check(auth.role==='student','沒有權限。',403);
     const schedule=cleanStudent(auth.sid).schedule;
     const rows=validateSubmission(cfg,auth.sid,month,data.shifts,schedule?.slots);
     const keys=cfg.contracts.filter(c=>c.student_id===auth.sid&&c.month===month).map(contractKey).sort();
-    const saved=JSON.stringify({keys,shifts:rows});
+    const saved=JSON.stringify({keys,shifts:rows,status:'submitted',submittedAt:new Date().toISOString()});
     check(saved.length<8000,'出勤時段資料過多，請合併時段後再提交。');
     props().setProperty(submissionKey(auth.sid,month),saved);
     return {ok:true};
   }
   check(auth.role==='ta','此功能僅限助教。',403);
+  if(action==='attendance/return'){
+    const id=String(data.studentId||'');
+    check(ids.includes(id),'學號不存在。');
+    const reason=String(data.reason||'').trim();
+    check(reason.length>0&&reason.length<=500,'請填寫 1 至 500 字的退回原因。');
+    const saved=submissionRecord(cfg,id,month);
+    check(saved&&saved.status!=='returned','此學生尚未提交可退回的出勤表。',409);
+    saved.status='returned';saved.returnReason=reason;saved.returnedAt=new Date().toISOString();
+    props().setProperty(submissionKey(id,month),JSON.stringify(saved));
+    return {ok:true};
+  }
   if(action==='signature/status'||action==='signature/notify'){
     const rows=signatureRows(cfg,month),selected=data.signatureIds;
     check(Array.isArray(selected)&&selected.length>0&&selected.length<=rows.length&&
@@ -278,7 +291,7 @@ function route(req){
   if(action==='forms')check(targets.every(i=>eligible.includes(i)),'所選月份沒有這位學生的有效合約。');
   if(action==='forms'){
     const submissions={};targets.forEach(i=>{const s=submissionFor(cfg,i,month);if(s)submissions[i]=s;});
-    check(targets.every(i=>Object.hasOwn(submissions,i)),'勾選學生尚未提交所選月份的出勤表。');
+    check(targets.every(i=>Object.hasOwn(submissions,i)),'勾選學生尚未提交出勤表，或出勤表已退回修改。');
     return {config:Object.assign({},cfg,{contracts:contracts.filter(c=>targets.includes(c.student_id))}),submissions};
   }
   check(false,'找不到功能。',404);
