@@ -141,14 +141,14 @@ function studentHome() {
     const show=()=>{studentPage=next;$('#schedulePage').hidden=next!==0;$('#attendancePage').hidden=next!==1;$('#pageSchedule').setAttribute('aria-current',next===0?'page':'false');$('#pageAttendance').setAttribute('aria-current',next===1?'page':'false');$('#pagePrevious').disabled=next===0;$('#pageNext').disabled=next===1;$('#bookPageNumber').textContent=(next+1)+' / 2';$('.student-dashboard h1').textContent=next===0?'我的課表':'我的出勤表';paper.scrollIntoView({block:'start',behavior:'smooth'});};
     if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){show();return;}
     turning=true;
-    paper.style.minHeight=paper.offsetHeight+'px';
+    const scheduleScroll=$('#schedulePage').scrollTop;
     const sheet=$('#schedulePage').cloneNode(true);
     sheet.removeAttribute('id');sheet.hidden=false;sheet.inert=true;sheet.setAttribute('aria-hidden','true');
     sheet.classList.add('book-flip-sheet',next===1?'book-flip-forward':'book-flip-backward');
     if(next===1)show();
     paper.append(sheet);
-    paper.style.minHeight=Math.max(paper.offsetHeight,sheet.scrollHeight)+'px';
-    setTimeout(()=>{if(next===0)show();sheet.remove();paper.style.minHeight='';turning=false;},520);
+    sheet.scrollTop=scheduleScroll;
+    setTimeout(()=>{if(next===0)show();sheet.remove();turning=false;},520);
   };
   $('#pageSchedule').onclick=()=>switchPage(0);$('#pageAttendance').onclick=()=>switchPage(1);
   $('#pagePrevious').onclick=()=>switchPage(0);$('#pageNext').onclick=()=>switchPage(1);
