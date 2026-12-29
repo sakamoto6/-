@@ -74,6 +74,23 @@ function submissionRecord(cfg,id,month){
 }
 function submissionFor(cfg,id,month){const saved=submissionRecord(cfg,id,month);return saved&&saved.status!=='returned'?saved.shifts:null;}
 function submissionStatus(cfg,id,month){const saved=submissionRecord(cfg,id,month);return saved?{status:saved.status||'submitted',returnReason:saved.returnReason||null}: {status:'none',returnReason:null};}
+function dailyProgressSummary(cfg,day){
+  const month=day.slice(0,7),names=Object.fromEntries(cfg.students.map(s=>[s.id,s.name]));
+  const ids=[...new Set(cfg.contracts.filter(c=>c.start.slice(0,7)<=month&&month<=c.end.slice(0,7)).map(c=>c.student_id))].sort();
+  const groups={submitted:[],returned:[],none:[]};
+  ids.forEach(id=>{const status=submissionStatus(cfg,id,month).status;groups[status==='returned'?'returned':status==='submitted'?'submitted':'none'].push((names[id]||id)+'（'+id+'）');});
+  const lines=['統計日期：'+day+'（臺灣時間）','出勤月份：'+month,'應繳交：'+ids.length+' 人','已提交：'+groups.submitted.length+' 人','已退回待修改：'+groups.returned.length+' 人','尚未提交：'+groups.none.length+' 人'];
+  if(groups.returned.length)lines.push('','已退回待修改：',...groups.returned.map(name=>'・'+name));
+  if(groups.none.length)lines.push('','尚未提交：',...groups.none.map(name=>'・'+name));
+  if(!ids.length)lines.push('','本月沒有合約學生。');
+  return {month,total:ids.length,submitted:groups.submitted.length,returned:groups.returned.length,missing:groups.none.length,body:lines.join('\n')};
+}
+function sendDailyProgressEmail(){
+  const recipient=String(props().getProperty('PROGRESS_EMAIL')||'').trim();
+  check(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient),'請先設定 PROGRESS_EMAIL。');
+  const day=today(),summary=dailyProgressSummary(catalog(),day);
+  MailApp.sendEmail({to:recipient,subject:'出勤表繳交進度｜'+day,body:summary.body});
+}
 function validateSubmission(cfg,id,month,rows,slots){
   check(Array.isArray(rows)&&rows.length>0&&rows.length<=100,'請確認出勤時段。');
   const contracts=cfg.contracts.filter(c=>c.student_id===id&&c.month===month);

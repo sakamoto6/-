@@ -26,3 +26,13 @@ function initializeAttendance(){
     source.setTrashed(true);p.deleteProperty('IMPORT_FILE_ID');
   }finally{lock.releaseLock();}
 }
+// Run once after setting PROGRESS_EMAIL; Apps Script may request mail permission.
+function installDailyProgressEmail(){
+  const recipient=String(props().getProperty('PROGRESS_EMAIL')||'').trim();
+  check(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient),'請先設定 PROGRESS_EMAIL。');
+  check(props().getProperty('CONFIG_ID'),'請先完成系統初始化。');
+  const triggers=ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='sendDailyProgressEmail');
+  if(triggers.length) return '每日寄信排程已存在。';
+  ScriptApp.newTrigger('sendDailyProgressEmail').timeBased().everyDays(1).atHour(9).inTimezone('Asia/Taipei').create();
+  return '已建立每天上午 9 點的寄信排程。';
+}
