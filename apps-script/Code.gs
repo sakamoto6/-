@@ -83,7 +83,7 @@ function dailyProgressSummary(cfg,day){
   if(groups.returned.length)lines.push('','已退回待修改：',...groups.returned.map(name=>'・'+name));
   if(groups.none.length)lines.push('','尚未提交：',...groups.none.map(name=>'・'+name));
   if(!ids.length)lines.push('','本月沒有合約學生。');
-  return {month,total:ids.length,submitted:groups.submitted.length,returned:groups.returned.length,missing:groups.none.length,body:lines.join('\n')};
+  return {day,month,total:ids.length,submitted:groups.submitted.length,returned:groups.returned.length,missing:groups.none.length,body:lines.join('\n')};
 }
 function sendDailyProgressEmail(){
   const recipient=String(props().getProperty('PROGRESS_EMAIL')||'').trim();
@@ -227,6 +227,7 @@ function route(req){
     return {ok:true};
   }
   check(auth.role==='ta','此功能僅限助教。',403);
+  if(action==='progress/preview')return dailyProgressSummary(cfg,today());
   if(action==='attendance/return'){
     const id=String(data.studentId||'');
     check(ids.includes(id),'學號不存在。');

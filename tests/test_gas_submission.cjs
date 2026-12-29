@@ -12,11 +12,14 @@ assert.throws(()=>route({action:'schedule',token:student,data:{slots:[]}}),/PDF 
 assert.equal(route({action:'recommendation',token:student,data:{month:'2026-12'}}).slots.length,0);
 assert.throws(()=>route({action:'forms',token:ta,data:{month:'2026-12',studentIds:['D0101001']}}),/尚未提交/);
 assert.equal(route({action:'submission',token:student,data:{month:'2026-12',shifts}}).ok,true);
+assert.throws(()=>route({action:'progress/preview',token:student,data:{}}),/僅限助教/);
+assert.equal(route({action:'progress/preview',token:ta,data:{}}).submitted,1);
 assert.equal(route({action:'home?month=2026-12',token:ta}).students[0].attendance.status,'submitted');
 assert.equal(route({action:'forms',token:ta,data:{month:'2026-12',studentIds:['D0101001']}}).submissions.D0101001[0].day,'2026-12-01');
 assert.throws(()=>route({action:'attendance/return',token:student,data:{studentId:'D0101001',month:'2026-12',reason:'時段有誤'}}),/僅限助教/);
 assert.throws(()=>route({action:'attendance/return',token:ta,data:{studentId:'D0101001',month:'2026-12',reason:' '}}),/退回原因/);
 assert.equal(route({action:'attendance/return',token:ta,data:{studentId:'D0101001',month:'2026-12',reason:'請修正日期'}}).ok,true);
+assert.equal(route({action:'progress/preview',token:ta,data:{}}).returned,1);
 assert.equal(route({action:'home?month=2026-12',token:ta}).students[0].attendance.status,'returned');
 assert.equal(route({action:'home',token:student}).attendance['2026-12'].returnReason,'請修正日期');
 assert.equal(route({action:'recommendation',token:student,data:{month:'2026-12'}}).submission[0].day,'2026-12-01');

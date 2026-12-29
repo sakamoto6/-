@@ -558,6 +558,7 @@ h3 {
 
 .contract-heading { margin:28px 0 12px }
 .signature-list {display:grid;gap:10px;margin:18px 0}
+.progress-preview {margin:16px 0 0;padding:18px;border:1px solid var(--line);border-radius:12px;background:#f7f9ff;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.7}
 .signature-item {display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
 .signature-item input {margin-top:4px;flex:none}
 .signature-item small {display:inline-block;line-height:1.55;color:var(--muted)}
