@@ -91,12 +91,11 @@ function termText() {
   const [start,end]=state.term;
   return start.replaceAll('-','/')+' – '+end.replaceAll('-','/');
 }
-function grid(slots, editable=false) {
+function grid(slots) {
   const set=new Set(slots);
   const rows=config.periods.map(([start,end],p)=>'<tr><th scope="row">'+(p+1)+' 節<small>'+start+'–'+end+'</small></th>'+days.map((d,i)=>{
     const key=(i+1)+'-'+(p+1), on=set.has(key);
-    const text=on?'●':'';
-    return '<td class="'+(on?'occupied':'')+'">'+(editable?'<button type="button" class="slot" data-slot="'+key+'" aria-label="週'+d+'第'+(p+1)+'節" aria-pressed="'+on+'">'+text+'</button>':(on?'<span aria-label="有課">●</span>':'<span class="visually-hidden">空堂</span>'))+'</td>';
+    return '<td class="'+(on?'occupied':'')+'">'+(on?'<span aria-label="有課">●</span>':'<span class="visually-hidden">空堂</span>')+'</td>';
   }).join('')+'</tr>').join('');
   return '<div class="table-scroll"><table class="schedule" aria-label="每週課表"><thead><tr><th scope="col">節次</th>'+days.map(d=>'<th scope="col">週'+d+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
@@ -129,7 +128,7 @@ function pageHead(role,title) {
 function studentHome() {
   const person=state.student,s=person.schedule;
   const schedulePage='<section class="book-page" id="schedulePage"'+(studentPage===0?'':' hidden')+'><div class="book-page-heading"><span>01 / 課表</span><h2>我的課表</h2></div><section class="card"><div class="card-header"><div><h2>'+esc(person.name)+' <span class="person-id">'+esc(person.id)+'</span></h2></div><span class="pill">'+(s?'已儲存':'尚未填寫')+'</span></div>'+
-    (state.term?'<p>匯入學校的 PDF 課表，或點選每週有課的節次。重新儲存會取代本學期原有課表。</p><div class="actions work-actions"><button class="btn" id="import">匯入課表</button><button class="link-btn" id="manual">填寫課表</button>'+(s?.original?'<button class="link-btn" id="original">下載原始 PDF</button>':'')+'</div><input type="file" id="file" accept=".pdf,application/pdf" hidden><p class="hint">支援單頁文字版 PDF，檔案大小上限 5 MB。</p>':'<p>九月一日起開放新學期課表。</p>')+msgArea+'</section>'+
+    (state.term?'<p>匯入學校的 PDF 課表。重新匯入會取代本學期原有課表。</p><div class="actions work-actions"><button class="btn" id="import">匯入課表</button>'+(s?.original?'<button class="link-btn" id="original">下載原始 PDF</button>':'')+'</div><input type="file" id="file" accept=".pdf,application/pdf" hidden><p class="hint">支援單頁文字版 PDF，檔案大小上限 5 MB。</p>':'<p>九月一日起開放新學期課表。</p>')+msgArea+'</section>'+
     (s?'<section class="card"><div class="card-header"><h2>每週課表</h2>'+legend+'</div>'+grid(s.slots)+'<p class="hint">最近儲存 '+esc(s.updated)+' · 保存至 '+esc(s.ends)+'</p></section>':'')+'</section>';
   const attendancePage='<section class="book-page" id="attendancePage"'+(studentPage===1?'':' hidden')+'><div class="book-page-heading"><span>02 / 出勤表</span><h2>我的出勤表</h2></div>'+
     (state.months?.length?'<section class="card"><div class="card-header"><label class="align-select">出勤月份<select id="studentMonth">'+state.months.map(m=>'<option value="'+esc(m)+'">'+esc(m.slice(0,4))+' 年 '+Number(m.slice(5))+' 月</option>').join('')+'</select></label></div><p id="attendanceStatus" class="hint" role="status"></p><p class="hint">推薦時段會盡量安排在月初。請確認日期與時間，必要時手動修改，再提交給助教下載。</p><div class="actions"><button class="btn" id="recommend">推薦出勤表</button></div></section>':'<p class="empty">目前沒有可填寫的出勤月份。</p>')+'</section>';
@@ -157,20 +156,7 @@ function studentHome() {
   $('#import').onclick=()=>$('#file').click();
   $('#file').onchange=()=>{const file=$('#file').files[0];$('#file').value='';if (!file) return;
     doOnce('save',$('#import'),async()=>{const d=new FormData();d.append('file',file);await api('schedule',d);await refresh();notify('課表已匯入');});};
-  $('#manual').onclick=()=>editGrid(s?.slots || []);
   if ($('#original')) $('#original').onclick=e=>doOnce('pdf',e.currentTarget,async()=>download(await api('original/'+encodeURIComponent(person.id),undefined,true),person.id+'.pdf'));
-}
-function editGrid(slots) {
-  const chosen=new Set(slots);
-  dialog('填寫每週課表','<p class="hint">點選有課的節次，再點一次即可取消。</p>'+grid(slots,true)+'<div class="modal-foot"><span class="hint" id="count"></span><button class="btn" id="saveGrid">儲存課表</button></div>');
-  const count=()=>{$('#count').textContent='已選 '+chosen.size+' 節';}; count();
-  mb.querySelectorAll('[data-slot]').forEach(b=>b.onclick=()=>{
-    const k=b.dataset.slot;
-    if (chosen.has(k)) chosen.delete(k); else chosen.add(k);
-    b.setAttribute('aria-pressed',chosen.has(k)); b.textContent=chosen.has(k)?'●':'';
-    b.parentElement.classList.toggle('occupied',chosen.has(k));count();
-  });
-  $('#saveGrid').onclick=e=>doOnce('save',e.currentTarget,async()=>{await api('schedule',{slots:[...chosen]});modal.close();await refresh();notify('課表已儲存');});
 }
 function editAttendance(selectedMonth,initial) {
   const rows=initial.map(r=>({...r}));

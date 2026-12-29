@@ -12,7 +12,7 @@ PERIODS = tuple(
     + [("18:30", "19:20"), ("19:25", "20:15"), ("20:25", "21:15"), ("21:20", "22:10")]
 )
 _WEEKDAYS = ["星期" + day for day in "一二三四五六日"]
-_FORMAT_ERROR = "無法辨識這份課表。請上傳校務系統匯出的文字版課表 PDF，或使用「填寫課表」。"
+_FORMAT_ERROR = "無法辨識這份課表。請上傳校務系統匯出的文字版課表 PDF。"
 
 
 class _TimetableError(ValueError):
@@ -76,7 +76,7 @@ def parse_timetable(pdf_bytes: bytes, student_id: str) -> list[str]:
     try:
         with pdfplumber.open(BytesIO(pdf_bytes)) as document:
             if len(document.pages) != 1:
-                raise _TimetableError("請匯入單頁的每週課表 PDF，或使用「填寫課表」。")
+                raise _TimetableError("請匯入單頁的每週課表 PDF。")
             return _grid(document.pages[0].extract_words(), student_id)
     except _TimetableError:
         raise

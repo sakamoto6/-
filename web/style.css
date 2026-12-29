@@ -512,22 +512,6 @@ h3 {
   font-weight:700
 }
 
-.slot {
-  width:100%;
-  height:37px;
-  color:#5a6881;
-  background:transparent;
-  border-radius:4px
-}
-
-.occupied .slot {
-  color:#2546ad
-}
-
-.slot[aria-pressed=true] {
-  box-shadow:inset 0 0 0 1px #8ea5ee
-}
-
 .legend {
   display:flex;
   gap:16px;
@@ -777,7 +761,7 @@ dialog::backdrop {
   .schedule th small {
     font-size:.65rem
   }
-  .schedule td,.slot {
+  .schedule td {
     height:34px
   }
   .date-label,.student-identity {

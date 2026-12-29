@@ -185,9 +185,9 @@ function route(req){
   if(action==='schedule'){
     check(auth.role==='student','沒有權限。',403);check(term,'八月為學期間空檔。');
     check(Array.isArray(data.slots)&&data.slots.length<=98&&data.slots.every(s=>typeof s==='string'&&/^[1-7]-(?:[1-9]|1[0-4])$/.test(s)),'課表節次格式錯誤。');
-    const s=cleanStudent(auth.sid),old=s.schedule?.file;let file=null;
-    if(data.pdf){check(data.pdf.length<=6990508 && data.pdf.startsWith('JVBERi0'),'請選擇 5 MB 以內的 PDF。');
-      file=folder().createFile(Utilities.newBlob(Utilities.base64Decode(data.pdf),'application/pdf',auth.sid+'.pdf')).getId();}
+    check(typeof data.pdf==='string'&&data.pdf.length<=6990508&&data.pdf.startsWith('JVBERi0'),'請選擇 5 MB 以內的 PDF 課表。');
+    const s=cleanStudent(auth.sid),old=s.schedule?.file;
+    const file=folder().createFile(Utilities.newBlob(Utilities.base64Decode(data.pdf),'application/pdf',auth.sid+'.pdf')).getId();
     s.schedule={starts:term[0],ends:term[1],slots:[...new Set(data.slots)],updated:today(),file};
     writeStudent(auth.sid,s);if(old)DriveApp.getFileById(old).setTrashed(true);return {ok:true};
   }

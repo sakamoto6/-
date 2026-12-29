@@ -8,6 +8,7 @@ const route=req=>vm.runInContext('route('+JSON.stringify(req)+')',ctx);
 const student=route({action:'login/student',data:{studentId:'D0101001'}}).token;
 const ta='ta-token';cache.set('session:'+vm.runInContext('hash('+JSON.stringify(ta)+')',ctx),JSON.stringify({role:'ta',sid:''}));
 const shifts=[{day:'2026-12-01',start:480,end:600,project:'P1',rate:'200'}];
+assert.throws(()=>route({action:'schedule',token:student,data:{slots:[]}}),/PDF 課表/);
 assert.equal(route({action:'recommendation',token:student,data:{month:'2026-12'}}).slots.length,0);
 assert.throws(()=>route({action:'forms',token:ta,data:{month:'2026-12',studentIds:['D0101001']}}),/尚未提交/);
 assert.equal(route({action:'submission',token:student,data:{month:'2026-12',shifts}}).ok,true);

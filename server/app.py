@@ -21,7 +21,6 @@ from .contract_parser import parse_contract, monthly_rows
 
 ROOT = Path(__file__).resolve().parents[1]
 TAIPEI = timezone(timedelta(hours=8))
-VALID_SLOTS = {f"{d}-{p}" for d in range(1, 8) for p in range(1, 15)}
 
 
 def semester(day):
@@ -358,16 +357,10 @@ def create_app(private=None, verify_google=None, clock=None):
         if not any(c["student_id"] == sid and can_student_access(c, g.today)
                    for c in config["contracts"]):
             abort(403, "合約結束已超過六個月。")
-        pdf = None
-        if "file" in request.files:
-            pdf = request.files["file"].read()
-            slots = parse_timetable(pdf, sid)
-        else:
-            slots = payload().get("slots")
-            if not isinstance(slots, list) or len(slots) > 98 or any(
-                    not isinstance(s, str) or s not in VALID_SLOTS for s in slots):
-                abort(400, "課表節次格式錯誤。")
-            slots = sorted(set(slots))
+        if "file" not in request.files:
+            abort(400, "請選擇 PDF 課表。")
+        pdf = request.files["file"].read()
+        slots = parse_timetable(pdf, sid)
         with db():
             db().execute("INSERT OR REPLACE INTO timetable VALUES (?,?,?,?,?,?)",
                          (sid, *[d.isoformat() for d in g.term], json.dumps(slots), pdf, g.today.isoformat()))
